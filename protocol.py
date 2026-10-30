@@ -32,10 +32,27 @@ PAYLOADS = {
 }
 HEADER_SIZE = HEADER.size
 MAX_PACKET = 64
+SEQ_MOD = 1 << 16       # seq is a 16-bit field; use next_seq() to wrap
+
+# Allowed (min, max) for each field, checked before packing
+_U8 = (0, 0xFF)
+_U16 = (0, 0xFFFF)
+_U64 = (0, 2**64 - 1)
+_I64 = (-(2**63), 2**63 - 1)
+_HEADER_FIELDS = {"seq": _U16, "client_id": _U8, "flags": _U8, "timestamp_us": _U64}
+_PAYLOAD_FIELDS = {
+    SYNC_REQ: {},
+    SYNC_RESP: {"t1_echo_us": _U64, "t2_us": _U64},
+    EXECUTE_AT: {"target_us": _U64, "action": _U8, "repeat_idx": _U8},
+    ACTION_CONFIRM: {"status": _U8, "offset_us": _I64},
+}
+
+# Every message type must fit in a single datagram of MAX_PACKET bytes
+assert all(HEADER_SIZE + s.size <= MAX_PACKET for s in PAYLOADS.values())
 
 
 class ProtocolError(ValueError):
-    """Raised for malformed packets (bad size, version or type)."""
+    """Raised for malformed packets (bad size, version, type or field value)."""
 
 
 @dataclass
@@ -62,10 +79,26 @@ def now_us() -> int:
     return time.time_ns() // 1000
 
 
+def next_seq(seq: int) -> int:
+    """Return the sequence number after seq, wrapping explicitly at 16 bits."""
+    return (seq + 1) % SEQ_MOD
+
+
+def _check_fields(m: Message) -> None:
+    fields = {**_HEADER_FIELDS, **_PAYLOAD_FIELDS[m.msg_type]}
+    for name, (lo, hi) in fields.items():
+        val = getattr(m, name)
+        if not isinstance(val, int) or isinstance(val, bool):
+            raise ProtocolError(f"{name} must be int, got {type(val).__name__}")
+        if not lo <= val <= hi:
+            raise ProtocolError(f"{name}={val} out of range [{lo}, {hi}]")
+
+
 def pack(m: Message) -> bytes:
     if m.msg_type not in PAYLOADS:
         raise ProtocolError(f"unknown msg_type {m.msg_type}")
-    head = HEADER.pack(VERSION, m.msg_type, m.seq & 0xFFFF, m.client_id,
+    _check_fields(m)
+    head = HEADER.pack(VERSION, m.msg_type, m.seq, m.client_id,
                        m.flags, m.timestamp_us)
     if m.msg_type == SYNC_REQ:
         body = b""
@@ -75,10 +108,15 @@ def pack(m: Message) -> bytes:
         body = PAYLOADS[EXECUTE_AT].pack(m.target_us, m.action, m.repeat_idx)
     else:
         body = PAYLOADS[ACTION_CONFIRM].pack(m.status, m.offset_us)
-    return head + body
+    raw = head + body
+    if len(raw) > MAX_PACKET:
+        raise ProtocolError(f"packet is {len(raw)} bytes, exceeds MAX_PACKET={MAX_PACKET}")
+    return raw
 
 
 def unpack(data: bytes) -> Message:
+    if len(data) > MAX_PACKET:
+        raise ProtocolError(f"packet is {len(data)} bytes, exceeds MAX_PACKET={MAX_PACKET}")
     if len(data) < HEADER_SIZE:
         raise ProtocolError("packet shorter than header")
     ver, mtype, seq, cid, flags, ts = HEADER.unpack_from(data, 0)
@@ -114,10 +152,18 @@ if __name__ == "__main__":
         raw = pack(s)
         assert unpack(raw) == s, s
         print(f"{MSG_NAMES[s.msg_type]:15s} {len(raw):2d} bytes  {raw.hex(' ')}")
-    for bad in (b"", b"\x01" * 5, HEADER.pack(9, 1, 0, 0, 0, 0)):
+    for bad in (b"", b"\x01" * 5, HEADER.pack(9, 1, 0, 0, 0, 0),
+                b"\x01" * (MAX_PACKET + 1)):
         try:
             unpack(bad)
             raise SystemExit("should have failed")
         except ProtocolError:
             pass
+    for bad_msg in (Message(SYNC_REQ, seq=SEQ_MOD), Message(SYNC_REQ, client_id=256)):
+        try:
+            pack(bad_msg)
+            raise SystemExit("should have failed")
+        except ProtocolError:
+            pass
+    assert next_seq(0xFFFF) == 0
     print("OK")
