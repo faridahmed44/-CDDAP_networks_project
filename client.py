@@ -1,0 +1,211 @@
+import argparse
+import csv
+import os
+import socket
+import statistics
+import time
+
+import clock_sync as cs
+
+from protocol import (EXECUTE_AT, MAX_PACKET, MSG_NAMES, SYNC_REQ, SYNC_RESP,
+                      Message, ProtocolError, next_seq, now_us, unpack)
+
+
+class CsvLog:
+    def __init__(self, path, header):
+        self.file = open(path, "w", newline="")
+        self.writer = csv.writer(self.file)
+        self.writer.writerow(header)
+        self.path = path
+
+    def row(self, *values):
+        self.writer.writerow(values)
+        self.file.flush()
+
+    def close(self):
+        self.file.close()
+
+
+class Client:
+    def __init__(self, args):
+        self.server = (socket.gethostbyname(args.host), args.port)
+        self.client_id = args.client_id
+        self.timeout = args.timeout
+        self.fake_offset_us = int(args.fake_offset_ms * 1000)
+        self.seq = 0
+        self.samples = []          # completed SyncSample objects
+        self.seen_exec = set()     # EXECUTE_AT seq numbers already handled
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        os.makedirs(args.log_dir, exist_ok=True)
+        base = os.path.join(args.log_dir, f"client_{self.client_id}")
+        self.packet_log = CsvLog(base + "_packets.csv",
+                                 ["local_time_us", "direction", "msg_type", "seq",
+                                  "client_id", "peer", "detail"])
+        self.sync_log = CsvLog(base + "_sync.csv",
+                               ["round", "t1_us", "t2_us", "t3_us", "t4_us",
+                                "rtt_us", "offset_us"])
+
+    # --- clock: real clock plus an optional fake error, to test the maths on one machine
+    def clock(self):
+        return now_us() + self.fake_offset_us
+
+    # --- sending and receiving
+    def send(self, msg):
+        self.sock.sendto(msg.pack(), self.server)
+        self.packet_log.row(self.clock(), "SEND", MSG_NAMES[msg.msg_type], msg.seq,
+                            msg.client_id, f"{self.server[0]}:{self.server[1]}", "")
+
+    def recv(self, deadline):
+        """Wait until `deadline` (time.monotonic) for a valid packet from the server.
+        Returns (message, receive_time_on_client_clock) or None on timeout."""
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            self.sock.settimeout(remaining)
+            try:
+                data, addr = self.sock.recvfrom(2048)
+            except socket.timeout:
+                return None
+            except ConnectionResetError:
+                # Windows reports "port unreachable" this way when the server is not running
+                print("  (no server listening yet, waiting...)")
+                time.sleep(0.2)
+                continue
+            t_recv = self.clock()
+            if addr != self.server:      # ignore packets that are not from our server
+                continue
+            try:
+                msg = unpack(data)
+            except ProtocolError as e:
+                self.packet_log.row(t_recv, "RECV", "BAD_PACKET", "", "", addr[0], str(e))
+                print(f"  dropped bad packet: {e}")
+                continue
+            self.packet_log.row(t_recv, "RECV", MSG_NAMES[msg.msg_type], msg.seq,
+                                msg.client_id, f"{addr[0]}:{addr[1]}", "")
+            return msg, t_recv
+
+    # --- one sync exchange
+    def sync_once(self, round_no):
+        self.seq = next_seq(self.seq)
+        t1 = self.clock()
+        self.send(Message(SYNC_REQ, seq=self.seq, client_id=self.client_id, timestamp_us=t1))
+        deadline = time.monotonic() + self.timeout
+        while True:
+            got = self.recv(deadline)
+            if got is None:
+                return None
+            msg, t4 = got
+            if (msg.msg_type == SYNC_RESP and msg.seq == self.seq
+                    and msg.client_id == self.client_id and msg.t1_echo_us == t1):
+                sample = cs.SyncSample(t1=t1, t2=msg.t2_us, t3=msg.timestamp_us, t4=t4)
+                self.samples.append(sample)
+                self.sync_log.row(round_no, sample.t1, sample.t2, sample.t3, sample.t4,
+                                  sample.rtt_us, sample.offset_us)
+                return sample
+            if msg.msg_type == EXECUTE_AT:
+                self.handle_execute_at(msg, t4)
+            else:
+                print(f"  ignored unexpected {MSG_NAMES[msg.msg_type]} seq {msg.seq}")
+
+    # --- EXECUTE_AT: convert the server's target time to our own clock and log it
+    def handle_execute_at(self, msg, t_recv):
+        if msg.seq in self.seen_exec:
+            print(f"  duplicate EXECUTE_AT seq {msg.seq} ignored")
+            return
+        self.seen_exec.add(msg.seq)
+        best = cs.best_sample(self.samples)
+        if best is None:
+            print(f"  EXECUTE_AT seq {msg.seq}: cannot convert, no sync sample yet")
+            return
+        local_target = cs.server_to_local(msg.target_us, best.offset_us)
+        remaining_ms = (local_target - t_recv) / 1000
+        note = ("target already passed (Milestone 2: drop it and log a deadline miss)"
+                if remaining_ms <= 0 else "Milestone 2: wait until then, then execute")
+        detail = (f"target_server_us={msg.target_us} target_local_us={local_target} "
+                  f"remaining_ms={remaining_ms:.3f}")
+        self.packet_log.row(t_recv, "INFO", "EXECUTE_AT_CONVERTED", msg.seq,
+                            self.client_id, "", detail)
+        print(f"  EXECUTE_AT seq {msg.seq}: server target {msg.target_us} us -> "
+              f"my clock {local_target} us, {remaining_ms:.1f} ms from now ({note})")
+
+    def close(self):
+        self.sock.close()
+        self.packet_log.close()
+        self.sync_log.close()
+
+
+def ms(us):
+    return f"{us / 1000:.3f} ms"
+
+
+def main():
+
+
+    ap = argparse.ArgumentParser(description="milestone 1")
+
+    ap.add_argument("--host", default="127.0.0.1", help="server address")
+    ap.add_argument("--port", type=int, default=12000)
+    ap.add_argument("--client-id", type=int, default=1, help="1 to 255")
+    ap.add_argument("--rounds", type=int, default=5, help="number of sync exchanges")
+    ap.add_argument("--interval", type=float, default=0.2, help="seconds between syncs")
+    ap.add_argument("--timeout", type=float, default=1.0, help="seconds to wait for each reply")
+    ap.add_argument("--fake-offset-ms", type=float, default=0.0,
+                    help="pretend this client's clock is this many ms ahead (negative = behind)")
+    ap.add_argument("--listen", type=float, default=5.0,
+                    help="seconds to keep listening for EXECUTE_AT after syncing")
+    ap.add_argument("--log-dir", default="logs")
+
+
+
+    args = ap.parse_args()
+    if not 1 <= args.client_id <= 255:
+        ap.error("--client-id must be between 1 and 255")
+
+    c = Client(args)
+    print(f"[client {c.client_id}] server {args.host}:{args.port}, fake clock error "
+          f"{args.fake_offset_ms:+.1f} ms")
+    lost = 0
+    try:
+        for r in range(1, args.rounds + 1):
+            s = c.sync_once(r)
+            if s is None:
+                lost += 1
+                print(f"sync {r}/{args.rounds}: no reply within {args.timeout}s (lost)")
+            else:
+                print(f"sync {r}/{args.rounds}: RTT {ms(s.rtt_us)}, offset {ms(s.offset_us)}")
+            time.sleep(args.interval)
+
+        if not c.samples:
+            print("\nNo replies at all. Is the server running (python stub_server.py)?")
+            return 1
+
+        best = cs.best_sample(c.samples)
+        offsets = [s.offset_us for s in c.samples]
+        print(f"\nSummary: {len(c.samples)} ok, {lost} lost")
+        print(f"  best sample (lowest RTT {ms(best.rtt_us)}): offset {ms(best.offset_us)}")
+        print(f"  offsets: mean {ms(cs.mean_offset(c.samples))}, "
+              f"min {ms(min(offsets))}, median {ms(int(statistics.median(offsets)))}, "
+              f"max {ms(max(offsets))}")
+        print(f"  (offset = server clock - my clock, so server time = my time + offset)")
+
+        print(f"\nListening {args.listen}s for EXECUTE_AT ...")
+        end = time.monotonic() + args.listen
+        while True:
+            got = c.recv(end)
+            if got is None:
+                break
+            msg, t_recv = got
+            if msg.msg_type == EXECUTE_AT:
+                c.handle_execute_at(msg, t_recv)
+        print(f"\nLogs written to {c.packet_log.path} and {c.sync_log.path}")
+        return 0
+    except KeyboardInterrupt:
+        print("\nstopped")
+        return 1
+    finally:
+        c.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
