@@ -1,0 +1,62 @@
+waiting for at least 4 clients on 0.0.0.0:9999 ...
+[join] client 1 at ('127.0.0.1', 58059) (1 joined, need 4+)
+[join] client 2 at ('127.0.0.1', 58060) (2 joined, need 4+)
+[join] client 3 at ('127.0.0.1', 58061) (3 joined, need 4+)
+[join] client 4 at ('127.0.0.1', 58062) (4 joined, need 4+)
+all clients registered, starting
+running with clients [1, 2, 3, 4]
+[cmd  0] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  1] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  2] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  3] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  4] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  5] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  6] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  7] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  8] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd  9] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 10] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 11] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 12] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 13] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 14] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 15] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 16] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 17] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 18] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 19] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 20] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 21] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 22] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 23] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 24] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 25] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 26] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 27] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 28] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 29] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 30] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 31] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 32] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 33] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 34] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 35] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 36] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 37] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 38] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 39] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 40] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 41] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 42] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 43] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 44] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 45] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 46] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 47] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 48] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+[cmd 49] lead=500ms div=n/a miss=0 missing=[1, 2, 3, 4] FAIL
+
+=== summary ===
+commands: 50, within tolerance (±5.0 ms): 0
+stray confirms: 0, duplicate confirms: 0
+results in C:\Users\DELL\Documents\VS code\-CDDAP_networks_project\results\baseline_20261101_202129\20261101_202129_baseline

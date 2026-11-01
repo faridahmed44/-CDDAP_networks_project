@@ -1,125 +1,179 @@
 
-import subprocess
+import subprocess #It allows Python to start another program.
 import sys
 import time
 from pathlib import Path
+from datetime import datetime
 
 
-# Project folders
+# Get the folder containing this Python file
 PROJECT_DIR = Path(__file__).resolve().parent
-RESULTS_DIR = PROJECT_DIR / "results"
-BASELINE_DIR = RESULTS_DIR / "baseline"
 
 # Baseline test settings
+SERVER_HOST = "127.0.0.1"
+SERVER_PORT = 9999
+
 NUMBER_OF_CLIENTS = 4
-TEST_DURATION = 30  # seconds
-STARTUP_DELAY = 1   # seconds between starting clients
+NUMBER_OF_COMMANDS = 50
+
+CLIENT_ROUNDS = 5
+CLIENT_INTERVAL = 0.2
+CLIENT_LISTEN_TIME = 90
+
+SERVER_TIMEOUT = 180
 
 
-def start_process(command, log_file):
+def start_process(command, log_path):
     """
-    Start a process and save its output in a log file.
+    Start a Python process and save its terminal output in a log file.
     """
-    output_file = open(log_file, "w", encoding="utf-8")
+    log_file = open(log_path, "w", encoding="utf-8")
 
     process = subprocess.Popen(
         command,
         cwd=PROJECT_DIR,
-        stdout=output_file,
-        stderr=subprocess.STDOUT,
-        text=True
+        stdout=log_file,
+        stderr=subprocess.STDOUT
     )
 
-    return process, output_file
+    return process, log_file
+
+
+def stop_process(process):
+    """
+    Stop a process if it is still running.
+    """
+    if process.poll() is None:
+        process.terminate()
+
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def main():
-    # Create the results folders if they do not exist
-    BASELINE_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Create a separate folder for this test run
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir = PROJECT_DIR / "results" / f"baseline_{timestamp}"
+
+    client_log_dir = run_dir / "client_logs"
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    client_log_dir.mkdir(parents=True, exist_ok=True)
 
     processes = []
     log_files = []
 
     try:
-        print("Starting CDDAP baseline test...")
+        print("===================================")
+        print("       CDDAP BASELINE TEST")
+        print("===================================")
 
+        # ---------------------------------
         # 1. Start the server
-        print("Starting server...")
+        # ---------------------------------
+
+        print("\nStarting server...")
 
         server_command = [
             sys.executable,
-            "server.py"
+            "server.py",
+            "--host", "0.0.0.0",
+            "--port", str(SERVER_PORT),
+            "--clients", str(NUMBER_OF_CLIENTS),
+            "--commands", str(NUMBER_OF_COMMANDS),
+            "--out-root", str(run_dir),
+            "--label", "baseline"
         ]
 
         server_process, server_log = start_process(
             server_command,
-            BASELINE_DIR / "server.log"
+            run_dir / "server_console.log"
         )
 
         processes.append(server_process)
         log_files.append(server_log)
 
         # Give the server time to start
-        time.sleep(2)
+        time.sleep(1)
 
         if server_process.poll() is not None:
             raise RuntimeError(
-                "The server stopped unexpectedly. Check server.log."
+                "Server stopped unexpectedly. Check server_console.log."
             )
 
-        # 2. Start the clients
+        print("Server started successfully.")
+
+        # ---------------------------------
+        # 2. Start four clients
+        # ---------------------------------
+
         for client_id in range(1, NUMBER_OF_CLIENTS + 1):
+
             print(f"Starting client {client_id}...")
 
             client_command = [
                 sys.executable,
                 "client.py",
-                "--client-id",
-                str(client_id)
+                "--host", SERVER_HOST,
+                "--port", str(SERVER_PORT),
+                "--client-id", str(client_id),
+                "--rounds", str(CLIENT_ROUNDS),
+                "--interval", str(CLIENT_INTERVAL),
+                "--listen", str(CLIENT_LISTEN_TIME),
+                "--log-dir", str(client_log_dir)
             ]
 
             client_process, client_log = start_process(
                 client_command,
-                BASELINE_DIR / f"client_{client_id}.log"
+                run_dir / f"client_{client_id}_console.log"
             )
 
             processes.append(client_process)
             log_files.append(client_log)
 
-            time.sleep(STARTUP_DELAY)
+            time.sleep(0.5)
 
-        # 3. Let the test run
-        print(f"\nAll processes started.")
-        print(f"Running baseline test for {TEST_DURATION} seconds...")
+        print("\nAll four clients have been started.")
 
-        time.sleep(TEST_DURATION)
+        # ---------------------------------
+        # 3. Wait for the server to finish
+        # ---------------------------------
 
-        print("\nBaseline test finished.")
+        print("\nWaiting for the server to complete the baseline test...")
+
+        return_code = server_process.wait(timeout=SERVER_TIMEOUT)
+
+        if return_code == 0:
+            print("\nServer completed the baseline test successfully.")
+        else:
+            print(f"\nServer exited with error code {return_code}.")
+            print("Check server_console.log for details.")
+
+        # ---------------------------------
+        # 4. Stop remaining client processes
+        # ---------------------------------
+
+    except subprocess.TimeoutExpired:
+        print("\nError: Server took too long to finish.")
 
     except Exception as error:
         print(f"\nError: {error}")
 
     finally:
-        # 4. Stop all processes
-        print("\nStopping processes...")
+        print("\nStopping remaining processes...")
 
         for process in reversed(processes):
-            if process.poll() is None:
-                process.terminate()
+            stop_process(process)
 
-        # Wait for processes to stop
-        for process in processes:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-
-        # Close log files
         for log_file in log_files:
             log_file.close()
 
-        print(f"Logs saved in: {BASELINE_DIR}")
+        print("\nBaseline test finished.")
+        print(f"Results saved in:\n{run_dir}")
 
 
 if __name__ == "__main__":
