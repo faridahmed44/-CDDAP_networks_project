@@ -8,7 +8,8 @@ import time # for waiting and setting up timestamps
 
 import clock_sync as cs
 
-from protocol import (EXECUTE_AT, MAX_PACKET, MSG_NAMES, SYNC_REQ, SYNC_RESP,
+from protocol import (EXECUTE_AT, JOIN, JOIN_ACK, MAX_PACKET, MSG_NAMES, STATUS_OK,
+                      SYNC_REQ, SYNC_RESP,
                       Message, ProtocolError, next_seq, now_us, unpack)
 
 #! writing in log the packets sent and received, and the sync samples
@@ -30,16 +31,24 @@ class CsvLog:
 class Client:
     def __init__(self, args):
         #! constructor 
-        self.server = (socket.gethostbyname(args.host), args.port)
-        self.client_id = args.client_id
+        self.server = (socket.gethostbyname(args.host), args.port) #server ip and port
+        
+        self.client_id = args.client_id 
         self.timeout = args.timeout
-        self.fake_offset_us = int(args.fake_offset_ms * 1000)
+
+        self.fake_offset_us = int(args.fake_offset_ms * 1000) #fake clock error in microseconds, to test the maths on one machine
+
         self.seq = 0
         self.samples = []          # completed SyncSample objects
         self.seen_exec = set()     # EXECUTE_AT seq numbers already handled
+
+        #IPv4 and UDP socket for sending and receiving packets
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
         os.makedirs(args.log_dir, exist_ok=True)
         base = os.path.join(args.log_dir, f"client_{self.client_id}")
+
+        #write in log the packets sent and received, and the sync samples
         self.packet_log = CsvLog(base + "_packets.csv",
                                  ["local_time_us", "direction", "msg_type", "seq",
                                   "client_id", "peer", "detail"])
@@ -47,34 +56,36 @@ class Client:
                                ["round", "t1_us", "t2_us", "t3_us", "t4_us",
                                 "rtt_us", "offset_us"])
 
-    # --- clock: real clock plus an optional fake error, to test the maths on one machine
+    
     def clock(self):
-        return now_us() + self.fake_offset_us
+        return now_us() + self.fake_offset_us #(fake now for testing)
 
-    # --- sending and receiving
+    #sending and receiving
     def send(self, msg):
         self.sock.sendto(msg.pack(), self.server)
+
         self.packet_log.row(self.clock(), "SEND", MSG_NAMES[msg.msg_type], msg.seq,
                             msg.client_id, f"{self.server[0]}:{self.server[1]}", "")
 
-    def recv(self, deadline):
-        """Wait until `deadline` (time.monotonic) for a valid packet from the server.
-        Returns (message, receive_time_on_client_clock) or None on timeout."""
+    def recv(self, deadline): #! waits for one valid packet from the server 
+                              #! or givesup  at the deadline
         while True:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - time.monotonic() #! men el wa2t el hastanah fadel ad eh
             if remaining <= 0:
                 return None
             self.sock.settimeout(remaining)
+
             try:
                 data, addr = self.sock.recvfrom(2048)
             except socket.timeout:
                 return None
             except ConnectionResetError:
-                # Windows reports "port unreachable" this way when the server is not running
+                # reports "port unreachable" this way when the server is not running
                 print("  (no server listening yet, waiting...)")
                 time.sleep(0.2)
                 continue
             t_recv = self.clock()
+
             if addr != self.server:      # ignore packets that are not from our server
                 continue
             try:
@@ -87,17 +98,43 @@ class Client:
                                 msg.client_id, f"{addr[0]}:{addr[1]}", "")
             return msg, t_recv
 
-    # --- one sync exchange
+    # JOIN----> register with the server before syncing ma3ah                                                                                                                                                                                 
+    def join(self, tries=3):#! true if acceted ad false if rejected, None if no reply
+        #! 3 join attempts before failure
+       
+        for attempt in range(1, tries + 1):
+            self.send(Message(JOIN, seq=self.seq, client_id=self.client_id,
+                              timestamp_us=self.clock()))
+            deadline = time.monotonic() + self.timeout
+
+            while True:
+                got = self.recv(deadline)
+                if got is None:
+                    print(f"  join attempt {attempt}/{tries}: no reply")
+                    break
+                msg, _ = got
+                if msg.msg_type == JOIN_ACK and msg.client_id == self.client_id:
+                    return msg.status == STATUS_OK
+                print(f"  ignored unexpected {MSG_NAMES[msg.msg_type]} seq {msg.seq}")
+
+
+        return None
+
+    #one sync exchange
     def sync_once(self, round_no):
+
         self.seq = next_seq(self.seq)
         t1 = self.clock()
         self.send(Message(SYNC_REQ, seq=self.seq, client_id=self.client_id, timestamp_us=t1))
         deadline = time.monotonic() + self.timeout
+
+
         while True:
             got = self.recv(deadline)
             if got is None:
                 return None
             msg, t4 = got
+
             if (msg.msg_type == SYNC_RESP and msg.seq == self.seq
                     and msg.client_id == self.client_id and msg.t1_echo_us == t1):
                 sample = cs.SyncSample(t1=t1, t2=msg.t2_us, t3=msg.timestamp_us, t4=t4)
@@ -105,29 +142,42 @@ class Client:
                 self.sync_log.row(round_no, sample.t1, sample.t2, sample.t3, sample.t4,
                                   sample.rtt_us, sample.offset_us)
                 return sample
+
+            
             if msg.msg_type == EXECUTE_AT:
                 self.handle_execute_at(msg, t4)
             else:
                 print(f"  ignored unexpected {MSG_NAMES[msg.msg_type]} seq {msg.seq}")
 
-    # --- EXECUTE_AT: convert the server's target time to our own clock and log it
+
+    #EXECUTE_AT: convert the master clock target time to local clock and log it
     def handle_execute_at(self, msg, t_recv):
+
         if msg.seq in self.seen_exec:
             print(f"  duplicate EXECUTE_AT seq {msg.seq} ignored")
             return
+
+        
         self.seen_exec.add(msg.seq)
         best = cs.best_sample(self.samples)
+
         if best is None:
             print(f"  EXECUTE_AT seq {msg.seq}: cannot convert, no sync sample yet")
             return
         local_target = cs.server_to_local(msg.target_us, best.offset_us)
         remaining_ms = (local_target - t_recv) / 1000
-        note = ("target already passed (Milestone 2: drop it and log a deadline miss)"
-                if remaining_ms <= 0 else "Milestone 2: wait until then, then execute")
+
+
+
+        note = ("target already passed (4YL FYH F MILESTONE 2)"
+                if remaining_ms <= 0 else "Milestone 2 wait until then")
+        
         detail = (f"target_server_us={msg.target_us} target_local_us={local_target} "
                   f"remaining_ms={remaining_ms:.3f}")
+        
         self.packet_log.row(t_recv, "INFO", "EXECUTE_AT_CONVERTED", msg.seq,
                             self.client_id, "", detail)
+        
         print(f"  EXECUTE_AT seq {msg.seq}: server target {msg.target_us} us -> "
               f"my clock {local_target} us, {remaining_ms:.1f} ms from now ({note})")
 
@@ -164,11 +214,23 @@ def main():
     if not 1 <= args.client_id <= 255:
         ap.error("--client-id must be between 1 and 255")
 
+
     c = Client(args)
     print(f"[client {c.client_id}] server {args.host}:{args.port}, fake clock error "
           f"{args.fake_offset_ms:+.1f} ms")
     lost = 0
+    
     try:
+        # register with the server first
+        ok = c.join()
+        if ok is None:
+            print("No JOIN_ACK. Is the server running (python stub_server.py)?")
+            return 1
+        if not ok:
+            print(f"JOIN rejected (client id {c.client_id} in use or session full)")
+            return 1
+        print(f"[client {c.client_id}] joined")
+
         for r in range(1, args.rounds + 1):
             s = c.sync_once(r)
             if s is None:
