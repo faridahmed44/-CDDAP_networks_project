@@ -9,7 +9,10 @@ SYNC_REQ = 1
 SYNC_RESP = 2
 EXECUTE_AT = 3
 ACTION_CONFIRM = 4
-MSG_NAMES = {1: "SYNC_REQ", 2: "SYNC_RESP", 3: "EXECUTE_AT", 4: "ACTION_CONFIRM"}
+JOIN = 5          # client -> server: "register me" (INIT step)
+JOIN_ACK = 6      # server -> client: accepted or rejected
+MSG_NAMES = {1: "SYNC_REQ", 2: "SYNC_RESP", 3: "EXECUTE_AT", 4: "ACTION_CONFIRM",
+             5: "JOIN", 6: "JOIN_ACK"}
 
 # Flags (bit mask)
 FLAG_REPEAT = 0x01      # this EXECUTE_AT is a redundant copy (same seq)
@@ -19,9 +22,10 @@ FLAG_LATE = 0x02        # ACTION_CONFIRM: client missed the deadline
 ACTION_NOP = 0
 ACTION_FIRE = 1
 
-# ACTION_CONFIRM status
-STATUS_OK = 0
-STATUS_DEADLINE_MISS = 1
+# ACTION_CONFIRM / JOIN_ACK status (the meaning depends on the message type)
+STATUS_OK = 0                # ACTION_CONFIRM: on time    | JOIN_ACK: accepted
+STATUS_DEADLINE_MISS = 1     # ACTION_CONFIRM: missed deadline
+STATUS_JOIN_REJECTED = 1     # JOIN_ACK: rejected (for example client_id in use or session full)
 
 HEADER = struct.Struct("!B B H B B Q")  # 14 bytes
 PAYLOADS = {
@@ -29,6 +33,8 @@ PAYLOADS = {
     SYNC_RESP: struct.Struct("!QQ"),         # t1_echo, t2
     EXECUTE_AT: struct.Struct("!QBB"),       # target_us, action, repeat_idx
     ACTION_CONFIRM: struct.Struct("!Bq"),    # status, offset_us
+    JOIN: struct.Struct("!"),                # no payload; client_id is in the header
+    JOIN_ACK: struct.Struct("!B"),           # status
 }
 HEADER_SIZE = HEADER.size
 MAX_PACKET = 64
@@ -45,6 +51,8 @@ _PAYLOAD_FIELDS = {
     SYNC_RESP: {"t1_echo_us": _U64, "t2_us": _U64},
     EXECUTE_AT: {"target_us": _U64, "action": _U8, "repeat_idx": _U8},
     ACTION_CONFIRM: {"status": _U8, "offset_us": _I64},
+    JOIN: {},
+    JOIN_ACK: {"status": _U8},
 }
 
 # Every message type must fit in a single datagram of MAX_PACKET bytes
@@ -68,7 +76,7 @@ class Message:
     target_us: int = 0       # EXECUTE_AT
     action: int = ACTION_FIRE  # EXECUTE_AT
     repeat_idx: int = 0      # EXECUTE_AT
-    status: int = STATUS_OK  # ACTION_CONFIRM
+    status: int = STATUS_OK  # ACTION_CONFIRM, JOIN_ACK
     offset_us: int = 0       # ACTION_CONFIRM
 
     def pack(self) -> bytes:
@@ -100,13 +108,15 @@ def pack(m: Message) -> bytes:
     _check_fields(m)
     head = HEADER.pack(VERSION, m.msg_type, m.seq, m.client_id,
                        m.flags, m.timestamp_us)
-    if m.msg_type == SYNC_REQ:
+    if m.msg_type in (SYNC_REQ, JOIN):
         body = b""
     elif m.msg_type == SYNC_RESP:
         body = PAYLOADS[SYNC_RESP].pack(m.t1_echo_us, m.t2_us)
     elif m.msg_type == EXECUTE_AT:
         body = PAYLOADS[EXECUTE_AT].pack(m.target_us, m.action, m.repeat_idx)
-    else:
+    elif m.msg_type == JOIN_ACK:
+        body = PAYLOADS[JOIN_ACK].pack(m.status)
+    else:  # ACTION_CONFIRM
         body = PAYLOADS[ACTION_CONFIRM].pack(m.status, m.offset_us)
     raw = head + body
     if len(raw) > MAX_PACKET:
@@ -134,12 +144,19 @@ def unpack(data: bytes) -> Message:
         m.target_us, m.action, m.repeat_idx = PAYLOADS[mtype].unpack(body)
     elif mtype == ACTION_CONFIRM:
         m.status, m.offset_us = PAYLOADS[mtype].unpack(body)
+    elif mtype == JOIN_ACK:
+        (m.status,) = PAYLOADS[mtype].unpack(body)
     return m
 
 
 if __name__ == "__main__":
     # Self-test + sample message for the Mini-RFC
     samples = [
+        Message(JOIN, seq=0, client_id=2, timestamp_us=900_000),
+        Message(JOIN_ACK, seq=0, client_id=2, timestamp_us=910_000,
+                status=STATUS_OK),
+        Message(JOIN_ACK, seq=0, client_id=2, timestamp_us=910_000,
+                status=STATUS_JOIN_REJECTED),
         Message(SYNC_REQ, seq=1, client_id=2, timestamp_us=1_000_000),
         Message(SYNC_RESP, seq=1, client_id=2, timestamp_us=745_000,
                 t1_echo_us=1_000_000, t2_us=740_000),
@@ -153,13 +170,15 @@ if __name__ == "__main__":
         assert unpack(raw) == s, s
         print(f"{MSG_NAMES[s.msg_type]:15s} {len(raw):2d} bytes  {raw.hex(' ')}")
     for bad in (b"", b"\x01" * 5, HEADER.pack(9, 1, 0, 0, 0, 0),
-                b"\x01" * (MAX_PACKET + 1)):
+                b"\x01" * (MAX_PACKET + 1),
+                HEADER.pack(VERSION, JOIN_ACK, 0, 0, 0, 0)):  # JOIN_ACK missing its status byte
         try:
             unpack(bad)
             raise SystemExit("should have failed")
         except ProtocolError:
             pass
-    for bad_msg in (Message(SYNC_REQ, seq=SEQ_MOD), Message(SYNC_REQ, client_id=256)):
+    for bad_msg in (Message(SYNC_REQ, seq=SEQ_MOD), Message(SYNC_REQ, client_id=256),
+                    Message(JOIN_ACK, status=256)):
         try:
             pack(bad_msg)
             raise SystemExit("should have failed")
