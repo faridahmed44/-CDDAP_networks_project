@@ -38,8 +38,8 @@ Offset = ((t2 - t1) + (t3 - t4)) / 2      server time = client time + offset
 
 ## 3. Requirements
 
-- Python 3.8 or newer (tested on: [WRITE YOUR VERSION, e.g. 3.11]; Windows and Linux)
-- No extra packages (standard library only). `requirements.txt` is empty.
+- Python 3.8 or newer (tested on:Python 3.14.3; Windows and Linux)
+- No extra packages (standard library only).
 
 ## 4. Get the code
 
@@ -70,11 +70,6 @@ python client.py --port 12000 --client-id 2
 python client.py --port 12000 --client-id 3
 python client.py --port 12000 --client-id 4
 ```
-
-Useful options:
-- `server.py`: `--commands N`, `--lead-ms 300..1000`, `--repeats 2`, `--adaptive`
-- `client.py`: `--rounds N`, `--fake-offset-ms X`, `--listen SECONDS`
-
 ## 7. Fake clock offset test
 
 Both clocks are the same on one machine, so we fake an error to prove the maths:
@@ -86,15 +81,7 @@ python client.py --port 12000 --fake-offset-ms 300
 
 Expected: the client prints an offset of about **-300 ms** (its clock is 300 ms ahead, so the offset is negative).
 
-## 8. Unit tests
-
-```bash
-python protocol.py
-python clock_sync.py
-python -m unittest test_protocol.py
-```
-
-## 9. Where the logs go
+## 8. Where the logs go
 
 | Path | Content |
 |---|---|
@@ -104,7 +91,7 @@ python -m unittest test_protocol.py
 | `logs/baseline/client_N_sync.csv` | t1 to t4, RTT and offset of every sync round |
 | `logs/baseline/client_N_stdout.txt` | Console output of each client |
 
-## 10. Protocol summary
+## 9. Protocol summary
 
 **Header** (14 bytes, big-endian, `struct "!B B H B B Q"`):
 
@@ -119,18 +106,12 @@ python -m unittest test_protocol.py
 
 Messages: `JOIN`, `JOIN_ACK`, `SYNC_REQ`, `SYNC_RESP`, `EXECUTE_AT`, `ACTION_CONFIRM`. Max packet size: 64 bytes. Full details: `docs/mini-rfc.md`.
 
-**Original mechanisms**
-1. **Redundant EXECUTE_AT copies** with the same seq (`--repeats`): clients ignore duplicates, so one lost packet does not cause a miss.
-2. **Adaptive lead time** (`--adaptive`): the server raises the lead time after deadline misses and lowers it slowly otherwise.
-
-The client also trusts the lowest-RTT sync sample. A client that receives EXECUTE_AT after its target time drops it and logs a `DEADLINE_MISS`.
-
-## 11. Status
+## 10. Status
 
 - **Milestone 1:** done (join, sync, EXECUTE_AT, ACTION_CONFIRM, logs, baseline script).
 - **Milestone 2 (planned):** rolling-average offset, periodic background sync, netem scenarios (delay, jitter, bursty loss), pcaps, 5 repeats per scenario.
 
-## 12. Team
+## 11. Team
 
 | Member | Name | Role |
 |---|---|---|
