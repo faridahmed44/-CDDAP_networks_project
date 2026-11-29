@@ -8,9 +8,14 @@ import time # for waiting and setting up timestamps
 
 import clock_sync as cs
 
-from protocol import (EXECUTE_AT, JOIN, JOIN_ACK, MAX_PACKET, MSG_NAMES, STATUS_OK,
+# >>>>>> CHANGE 1 START: import also ACTION_CONFIRM, FLAG_LATE, STATUS_DEADLINE_MISS >>>>>>
+from protocol import (ACTION_CONFIRM, EXECUTE_AT, FLAG_LATE, JOIN, JOIN_ACK,
+                      MAX_PACKET, MSG_NAMES, STATUS_DEADLINE_MISS, STATUS_OK,
                       SYNC_REQ, SYNC_RESP,
                       Message, ProtocolError, next_seq, now_us, unpack)
+# <<<<<< CHANGE 1 END <<<<<<
+
+
 
 #! writing in log the packets sent and received, and the sync samples
 class CsvLog:
@@ -168,18 +173,53 @@ class Client:
         remaining_ms = (local_target - t_recv) / 1000
 
 
-
-        note = ("target already passed (4YL FYH F MILESTONE 2)"
-                if remaining_ms <= 0 else "Milestone 2 wait until then")
+           #change 3
+        # note = ("target already passed (4YL FYH F MILESTONE 2)"
+        #         if remaining_ms <= 0 else "Milestone 2 wait until then")
         
+        # detail = (f"target_server_us={msg.target_us} target_local_us={local_target} "
+        #           f"remaining_ms={remaining_ms:.3f}")
+        
+        # self.packet_log.row(t_recv, "INFO", "EXECUTE_AT_CONVERTED", msg.seq,
+        #                     self.client_id, "", detail)
+        
+        # print(f"  EXECUTE_AT seq {msg.seq}: server target {msg.target_us} us -> "
+        #       f"my clock {local_target} us, {remaining_ms:.1f} ms from now ({note})")
+
+
+        # >>>>>> CHANGE 2 START: wait for the target, execute, send ACTION_CONFIRM >>>>>>
+        # (in handle_execute_at, DELETE the old lines from "note = (" down to the
+        #  final print(...) of this method, and paste everything up to CHANGE 2 END)
         detail = (f"target_server_us={msg.target_us} target_local_us={local_target} "
                   f"remaining_ms={remaining_ms:.3f}")
-        
         self.packet_log.row(t_recv, "INFO", "EXECUTE_AT_CONVERTED", msg.seq,
                             self.client_id, "", detail)
-        
-        print(f"  EXECUTE_AT seq {msg.seq}: server target {msg.target_us} us -> "
-              f"my clock {local_target} us, {remaining_ms:.1f} ms from now ({note})")
+ 
+        if remaining_ms <= 0:
+            # deadline already passed: drop it, log the miss, tell the server
+            self.packet_log.row(t_recv, "INFO", "DEADLINE_MISS", msg.seq,
+                                self.client_id, "", detail)
+            print(f"  EXECUTE_AT seq {msg.seq}: DEADLINE MISS ({remaining_ms:.1f} ms), dropped")
+            self.send(Message(ACTION_CONFIRM, seq=msg.seq, client_id=self.client_id,
+                              flags=FLAG_LATE, timestamp_us=self.clock(),
+                              status=STATUS_DEADLINE_MISS, offset_us=best.offset_us))
+            return
+ 
+        # wait until our offset-adjusted clock reaches the target (sleep, then spin)
+        while True:
+            gap_us = local_target - self.clock()
+            if gap_us <= 0:
+                break
+            if gap_us > 2000:
+                time.sleep((gap_us - 1500) / 1e6)
+ 
+        t_exec = self.clock()   # the "action": record the raw local execution time
+        self.packet_log.row(t_exec, "INFO", "EXECUTED", msg.seq, self.client_id, "",
+                            f"target_local_us={local_target} error_us={t_exec - local_target}")
+        self.send(Message(ACTION_CONFIRM, seq=msg.seq, client_id=self.client_id,
+                          timestamp_us=t_exec, status=STATUS_OK, offset_us=best.offset_us))
+        print(f"  EXECUTE_AT seq {msg.seq}: executed {(t_exec - local_target) / 1000:+.3f} ms from target")
+        # <<<<<< CHANGE 2 END <<<<<< 
 
     def close(self):
         self.sock.close()

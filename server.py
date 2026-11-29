@@ -38,7 +38,7 @@ class Server:
     def recv_loop(self):
         while not self.stop.is_set():
             try:
-                data, addr = self.sock.recvfrom(2048)
+                data, addr = self.sock.recvfrom(2048) #Blocks until data arrives from any UDP client, returning the raw byte string and sender address.
                 t2 = P.now_us()          # stamp immediately: this is t2 in the sync math
             except socket.timeout:
                 continue
@@ -47,11 +47,12 @@ class Server:
             except OSError:
                 break                    # socket closed
             try:
-                m = P.unpack(data)
+                m = P.unpack(data) 
             except P.ProtocolError as e:
-                print(f"[drop] malformed packet from {addr}: {e}")
+                print(f"[drop] malformed packet from {addr}: {e}") #Unpacks the raw bytes into a structured Message object using protocol.py, catching and logging ProtocolError exceptions if the packet is malformed.
                 continue
             self.plog.log("RX", m, addr, len(data), ts_us=t2)
+            #rutes packets to their handler func based on types of messages 
             if m.msg_type == P.JOIN:
                 self.on_join(m, addr)
             elif m.msg_type == P.SYNC_REQ:
@@ -64,29 +65,31 @@ class Server:
         """JOIN -> JOIN_ACK. Rejects reserved id 0, an id already used from another
         address, or a new client that arrives after the run has started. A repeated JOIN from the
         same address is re-ACKed (the earlier JOIN_ACK may have been lost)."""
+        #if the same client ID sends JOIN again from the same address, the server doesn’t register it twice and doesn’t reject it. It just sends JOIN_ACK with OK again.
         status, reason = P.STATUS_OK, "accepted"
-        with self.lock:
+        with self.lock: #Locks shared state to check and update client registrations safely.
             known = self.clients.get(m.client_id)
             if m.client_id == SERVER_ID:
                 status, reason = P.STATUS_JOIN_REJECTED, "reserved client_id 0"
-            elif known is not None and known != addr:
+            elif known is not None and known != addr: #ID rej if another add is using it
                 status, reason = P.STATUS_JOIN_REJECTED, "client_id already in use"
-            elif known is None and self.started.is_set():
+            elif known is None and self.started.is_set(): #rejected if run already started
                 status, reason = P.STATUS_JOIN_REJECTED, "run already started"
-            elif known is None:
+            elif known is None: #if valid and unregistered , save clients [ip and port] into self.clients
                 self.clients[m.client_id] = addr
                 print(f"[join] client {m.client_id} at {addr} "
-                      f"({len(self.clients)} joined, need {self.args.clients}+)")
+                      f"({len(self.clients)} joined, need {self.args.clients}+)") #log progress tracking
         if status != P.STATUS_OK:
             print(f"[join] rejected client {m.client_id} from {addr}: {reason}")
         ack = P.Message(P.JOIN_ACK, seq=m.seq, client_id=m.client_id,
-                        timestamp_us=P.now_us(), status=status)
-        self.send(ack, addr, note=reason if status != P.STATUS_OK else "")
+                        timestamp_us=P.now_us(), status=status) 
+        #Creates a response message of type JOIN_ACK. It echoes back the message sequence number (m.seq), the client ID, a fresh timestamp, and the final status.
+        self.send(ack, addr, note=reason if status != P.STATUS_OK else "") #to transmit the acknowledgment back to the client's addr, attaching the rejection reason as a note if things failed, or leaving it blank if everything succeeded.
 
     # ---------- time authority ----------
     def on_sync_req(self, m, addr, t2):
         with self.lock:
-            registered = self.clients.get(m.client_id) == addr
+            registered = self.clients.get(m.client_id) == addr #Verifies that the client sending the request is actually registered in self.clients and that their IP/port match what's on file
         if not registered:
             print(f"[drop] SYNC_REQ from unregistered client {m.client_id} at {addr}")
             return
@@ -101,15 +104,15 @@ class Server:
         # ASSUMPTION (agree with client owner): m.timestamp_us is the client's RAW
         # local execution time, and offset_us = server - client, so
         # server-clock time = local + offset.
-        exec_server_us = m.timestamp_us + m.offset_us
+        exec_server_us = m.timestamp_us + m.offset_us #Converts the client's local execution timestamp into the server's clock timeline using their calculated offset.
         with self.lock:
-            slot = self.confirms.get(m.seq)
+            slot = self.confirms.get(m.seq) #seq is for allows the server's on_confirm method to look up self.confirms[seq] and verify that the client is responding to the current command rather than an old one.
             if slot is None:
                 self.stray_confirms += 1
             elif m.client_id in slot:
                 self.dup_confirms += 1
             else:
-                slot[m.client_id] = (m.status, exec_server_us)
+                slot[m.client_id] = (m.status, exec_server_us) #If the confirmation is valid and hasn't been reported yet, the server logs the client's result (STATUS_OK or STATUS_DEADLINE_MISS) and its normalized execution time into the tracking dictionary for that sequence number.
 
     # ---------- coordinator ----------
     def wait_for_clients(self):
@@ -123,21 +126,22 @@ class Server:
         """Send EXECUTE_AT (target = now + lead_ms) to every registered client.
         Returns the target timestamp in server-clock microseconds."""
         with self.lock:
-            addrs = {c: self.clients[c] for c in client_ids}
-            self.confirms[seq] = {}
-        target = P.now_us() + lead_ms * 1000
+            addrs = {c: self.clients[c] for c in client_ids} #gather addresses in a quick lookup
+            self.confirms[seq] = {} #Initializes a blank dictionary inside self.confirms for this specific sequence number (seq),getting the server ready to collect check-ins from clients when they execute the command.
+        target = P.now_us() + lead_ms * 1000 #synchronized time stamp
         for rep in range(self.args.repeats):        # original mechanism #2: redundant sends
             for cid, addr in addrs.items():
                 m = P.Message(P.EXECUTE_AT, seq=seq, client_id=cid,
                               flags=P.FLAG_REPEAT if rep else 0,
                               timestamp_us=P.now_us(), target_us=target,
                               action=P.ACTION_FIRE, repeat_idx=rep)
-                self.send(m, addr)
-            if rep < self.args.repeats - 1:
+                self.send(m, addr) #transmit packet to client
+            if rep < self.args.repeats - 1:  #this is to handle same message sent multiple times (if identical sent in burst and if router glitches all three are lost) add tiny pause so packeets are spread out
                 time.sleep(self.args.repeat_gap_ms / 1000)
         return target
 
-    def run_command(self, idx, seq, lead_ms, client_ids):
+    def run_command(self, idx, seq, lead_ms, client_ids): 
+        #Dispatches a command and polls the confirmation slots until all client responses are received or the confirmation grace period expires.
         target = self.broadcast_execute_at(seq, lead_ms, client_ids)
 
         give_up_us = target + self.args.confirm_grace_ms * 1000
@@ -218,7 +222,7 @@ class Server:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--port", type=int, default=9999)
+    ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--clients", type=int, default=4, help="MINIMUM clients to wait for (more may join before the run starts)")
     ap.add_argument("--commands", type=int, default=50)
     ap.add_argument("--lead-ms", type=int, default=500)
@@ -240,7 +244,7 @@ def main():
     t.start()
     try:
         srv.run()
-    except KeyboardInterrupt:
+    except KeyboardInterrupt: #Allows you to safely stop the server at any time by pressing Ctrl + C in your terminal without crashing with an ugly traceback.
         pass
     finally:
         srv.close()

@@ -1,157 +1,112 @@
-# CDDAP – Coordinated Deadline-Driven Action Protocol
-
-## 1. Project Overview
-
-CDDAP (Coordinated Deadline-Driven Action Protocol) is a UDP-based protocol designed to coordinate the execution of a simulated action across multiple distributed clients at a specific time.
-
-The system uses a central server as the master clock and coordinator. Clients synchronize their clocks with the server, calculate their clock offsets, and execute scheduled actions based on future timestamps.
-
-The project solve the challenges of distributed clock synchronization and deadline-based communication under different network conditions, including delay, jitter, and packet loss.
-
-## 2. Project Objectives
-
-- Implement communication between a central server and multiple clients using UDP.
-- Calculate Round-Trip Time (RTT) and clock offset.
-- Coordinate actions using future execution timestamps.
-- Detect and handle commands received after their deadlines.
-- Handle packet duplication, loss, and reordering.
-- Evaluate synchronization accuracy and execution performance.
-
-## 3. System Architecture
-
-The project consists of:
-
-| Component | Responsibility |
-|---|---|
-| `server.py` | Server-side coordination and time authority |
-| `client.py` | Client communication and scheduled action execution |
-| `protocol.py` | Message definitions, packet encoding, and decoding |
-| `clock_sync.py` | RTT and clock-offset calculations |
-| `logger.py` | Logging communication and execution events |
-| `run_baseline.py` | Automates the baseline test with multiple clients |
-
-The system uses UDP sockets and a custom binary protocol.
-
-## 4. Project Structure
-
-```text
-CDDAP_networks_project/
-│
-├── docs/                 # Project documentation
-│   ├── proposal.md       # Full project proposal
-│   └── mini-rfc.md       # Protocol specification
-│
-├── results/              # Logs and experimental results
-│
-├── client.py             # Client implementation
-├── clock_sync.py         # Clock synchronization
-├── logger.py             # Logging utilities
-├── protocol.py           # Protocol message handling
-├── run_baseline.py       # Automated baseline test
-├── server.py             # Server implementation
-│
-├── requirements.txt      # Python dependencies
-├── .gitignore
-└── README.md
-```
-
-## 5. Requirements
-
-- Python 3
-- Git
-- A computer capable of running multiple local client processes
-
-The initial prototype uses Python's built-in modules. Additional dependencies, if required, will be listed in `requirements.txt`.
-
-## 6. Installation and Setup
-
-**1. Clone the repository**
-
-```bash
-git clone https://github.com/faridahmed44/-CDDAP_networks_project.git
-```
-
-**2. Navigate to the project directory**
-
-```bash
-cd CDDAP_networks_project
-```
-
-**3. Create a virtual environment**
-
-```bash
-python -m venv .venv
-```
-
-**4. Activate the virtual environment**
-
-Windows:
-
-```bash
-.venv\Scripts\activate
-```
-
-Linux/macOS:
-
-```bash
-source .venv/bin/activate
-```
-
-**5. Install dependencies**
-
-```bash
-pip install -r requirements.txt
-```
-
-## 7. Running the Project
-
-The project includes an baseline script intended to start the server and four clients, execute the baseline scenario, and collect their output.
-
-Run:
-
-```bash
-python run_baseline.py
-```
-
-The exact execution commands and configuration options will be updated as the server and client implementations are completed.
-
-## 8. Testing and Evaluation
-
-The project will be evaluated using four clients and 50 coordinated commands under different network conditions.
-
-Planned test scenarios:
-
-- **Baseline LAN:** Normal communication without additional network impairment.
-- **Symmetric Delay:** Tests synchronization under equal network delays.
-- **Asymmetric Delay:** Tests synchronization under different request and response delays.
-- **High Jitter:** Evaluates synchronization stability under varying delays.
-- **Bursty Packet Loss:** Tests packet-loss handling and deadline detection.
-
-The following metrics will be collected:
-
-| Metric | Description |
-|---|---|
-| Execution Divergence | Difference between the earliest and latest client execution times |
-| Clock Offset | Estimated difference between client and server clocks |
-| Deadline Miss Count | Number of commands dropped after their deadlines |
-| RTT Variance | Variation in measured round-trip time |
-
-Testing will primarily use Linux `tc netem` for network impairment and Wireshark or `tcpdump` for packet capture.
-
-Results, logs, CSV measurements, and relevant packet captures will be stored in the `results/` directory.
-
-## 9. Team Contributions
-
-| Member | Responsibilities |
-|---|---|
-| Member A | Protocol design, message formats, and Mini-RFC |
-| Member B | UDP server implementation and server-side logging |
-| Member C | UDP client implementation and clock synchronization |
-| Member D | Project setup, baseline automation, proposal, README, and demo coordination |
-
-## 10. Demonstration Video
-
-Project demonstration video:
-
-**[Insert video link here]**
-
+# CDDAP - Coordinated Deadline-Driven Action Protocol
+CSE361 Computer Networks Major Task, Fall 2026 | Milestone 1 
+ 
+DEMO VIDEO: https://drive.google.com/file/d/1AmWdi_5vi-NXhythpgGUTIRkeIOF6JsR/view?usp=drive_link
+ 
+## 1. What it does
+ 
+A server tells 4 clients: "do the action at time T". Client clocks differ
+from the server's and UDP delays vary, so each client first measures its clock
+offset, then converts T to its own clock and acts at that moment.
+ 
+Milestone 1 flow (all over UDP, binary messages):
+ 
+  Client                          Server
+    |--- JOIN -------------------->|  register client      (INIT)
+    |<-- JOIN_ACK -----------------|
+    |--- SYNC_REQ (t1) ----------->|  server notes t2      (DATA)
+    |<-- SYNC_RESP (t2, t3) -------|  client notes t4, computes RTT + offset
+    |<-- EXECUTE_AT (target) ------|  client converts target to its clock,
+    |--- ACTION_CONFIRM ---------->|  waits, acts, reports its execution time
+ 
+RTT    = (t4 - t1) - (t3 - t2)
+Offset = ((t2 - t1) + (t3 - t4)) / 2        server time = client time + offset
+ 
+## 2. Files
+ 
+  protocol.py       message types, 14-byte header, pack/unpack (single source of truth)
+  clock_sync.py     RTT and offset maths, best (lowest-RTT) sample
+  server.py         time authority + coordinator (registers clients, sends EXECUTE_AT)
+  client.py         joins, syncs, waits for the target time, sends ACTION_CONFIRM
+  logger.py         server packet log (CSV)
+  run_baseline.py   one-command baseline test (server + 4 clients)
+  test_protocol.py  unit tests for protocol.py
+  docs/             proposal.md, mini-rfc.md
+  results/          server output of each run (created automatically)
+  logs/             client output of each run (created automatically)
+ 
+## 3. Requirements
+ 
+- Python 3.8 or newer (tested on: Python 3.14.3; Windows and Linux)
+- No extra packages (standard library only).
+ 
+## 4. Get the code
+ 
+  git clone https://github.com/faridahmed44/-CDDAP_networks_project.git CDDAP_networks_project
+  cd CDDAP_networks_project
+ 
+## 5. Run the baseline test (one command)
+ 
+  python run_baseline.py                  # 4 clients, 50 commands (about 40 s)
+  python run_baseline.py --commands 10    # quick demo (about 10 s)
+  python run_baseline.py --runs 5         # repeat 5 times
+ 
+The script starts the server and 4 clients (each with a different fake clock error:+2300, -1000, 0, +500 ms),
+waits for the run to finish, and checks that all clients
+execute within +/-5 ms of each other. The last line shows PASS or FAIL(exit code 0 = PASS).
+ 
+## 6. Run the parts by hand
+ 
+  # terminal 1
+  python server.py --port 12000 --clients 4
+  # terminals 2-5 (ids 1 to 4)
+  python client.py --port 12000 --client-id 1
+  python client.py --port 12000 --client-id 2
+  python client.py --port 12000 --client-id 3
+  python client.py --port 12000 --client-id 4
+ 
+## 7. Fake clock offset test
+ 
+Both clocks are the same on one machine, so we fake an error to prove the maths:
+ 
+  python server.py --port 12000 --clients 1 --commands 3
+  python client.py --port 12000 --fake-offset-ms 300
+ 
+Expected: the client prints an offset of about -300 ms (its clock is 300 ms ahead,
+so the offset is negative).
+ 
+ 
+## 8. Where the logs go
+ 
+  results/<time>_baseline/commands.csv   one row per command: target, each client's
+                                         execution time and error, divergence_ms,
+                                         within_tolerance
+  results/<time>_baseline/packets.csv    every packet the server sent (TX) or
+                                         received (RX), with microsecond timestamp
+  logs/baseline/client_N_packets.csv     client packets (SEND / RECV) and events
+                                         (EXECUTE_AT_CONVERTED, EXECUTED, DEADLINE_MISS)
+  logs/baseline/client_N_sync.csv        t1..t4, RTT and offset of every sync round
+  logs/baseline/client_N_stdout.txt      console output of each client
+ 
+## 9. Protocol summary
+ 
+Header (14 bytes, big-endian, struct "!B B H B B Q"):
+version(1) msg_type(1) seq(2) client_id(1) flags(1) timestamp_us(8).
+Messages: JOIN, JOIN_ACK, SYNC_REQ, SYNC_RESP, EXECUTE_AT, ACTION_CONFIRM.
+Max packet size: 64 bytes. Full details: docs/mini-rfc.md.
+ 
+## 10. Status
+ 
+Milestone 1: done (join, sync, EXECUTE_AT, ACTION_CONFIRM, logs, baseline script).
+Milestone 2 (planned): rolling-average offset, periodic background sync, netem
+scenarios (delay, jitter, bursty loss), pcaps, 5 repeats per scenario.
+ 
+## 12. Team
+ 
+| Member   | Name   | Role |
+|----------|--------|------|
+| Member A | Jana Karara | Protocol design, message formats, Mini-RFC |
+| Member B | Laila Tarek | UDP server, server logging |
+| Member C | Farida Ahmed | UDP client, clock synchronization |
+| Member D | Natalie David | Repo setup, baseline script, proposal, README, demo video |
+ 

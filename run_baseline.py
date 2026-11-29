@@ -1,180 +1,129 @@
+"""Baseline (LAN) scenario for CDDAP: no netem, 4 clients, 50 commands.
 
-import subprocess #It allows Python to start another program.
+    python run_baseline.py                       # uses client.py
+    python run_baseline.py --commands 10         # quicker run for a demo
+    python run_baseline.py --runs 5              # repeat 5 times (spec: at least 5 for reports)
+
+Starts the server and the clients, waits for the server to finish, then checks
+the acceptance criterion: all clients execute within +/-5 ms of each other.
+Exit code 0 = PASS, 1 = FAIL.
+"""
+import argparse
+import csv
+import glob
+import os
+import statistics
+import subprocess
 import sys
 import time
-from pathlib import Path
-from datetime import datetime
+
+# arguments used to control how i want the scenario to run, like how many clients, commands,......
+ap = argparse.ArgumentParser(description="CDDAP baseline scenario")
+ap.add_argument("--client", default="client.py", help="client script to run")
+ap.add_argument("--server", default="server.py", help="server script to run")
+ap.add_argument("--clients", type=int, default=4)
+ap.add_argument("--commands", type=int, default=50)
+ap.add_argument("--port", type=int, default=12000)
+# command lead time(ms) so clients can prepare for the command
+ap.add_argument("--lead-ms", type=int, default=500)
+# max divergence allowed between clients for a command to be considered "within tolerance"
+ap.add_argument("--tolerance-ms", type=float, default=5.0)
+ap.add_argument("--runs", type=int, default=1,
+                help="repeat the scenario this many times")
+# give name for the experiment, so that the results can be stored in a folder with this name
+ap.add_argument("--label", default="baseline")
+# read the arguments from the command line and store them in the args variable
+args = ap.parse_args()
+
+# Fake clock errors (ms)
+# since all clients are running on the same machine, they will have the same clock.
+# To simulate clock errors, we can give each client a different fake clock error.
+FAKE_MS = [2300, -1000, 0, 500, 1700]
+# the values are repaeated again if there are more than 5 clients
 
 
-# Get the folder containing this Python file
-PROJECT_DIR = Path(__file__).resolve().parent
+def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, results folder) or None
 
-# Baseline test settings
-SERVER_HOST = "127.0.0.1"
-SERVER_PORT = 9999
-
-NUMBER_OF_CLIENTS = 4
-NUMBER_OF_COMMANDS = 50
-
-CLIENT_ROUNDS = 5
-CLIENT_INTERVAL = 0.2
-CLIENT_LISTEN_TIME = 90
-
-SERVER_TIMEOUT = 180
-
-
-def start_process(command, log_path):
-    """
-    Start a Python process and save its terminal output in a log file.
-    """
-    log_file = open(log_path, "w", encoding="utf-8")
-
-    process = subprocess.Popen(
-        command,
-        cwd=PROJECT_DIR,
-        stdout=log_file,
-        stderr=subprocess.STDOUT
-    )
-
-    return process, log_file
-
-
-def stop_process(process):
-    """
-    Stop a process if it is still running.
-    """
-    if process.poll() is None:
-        process.terminate()
-
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
-def main():
-
-    # Create a separate folder for this test run
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_dir = PROJECT_DIR / "results" / f"baseline_{timestamp}"
-
-    client_log_dir = run_dir / "client_logs"
-
-    run_dir.mkdir(parents=True, exist_ok=True)
-    client_log_dir.mkdir(parents=True, exist_ok=True)
-
-    processes = []
-    log_files = []
-
+    # create a folder to store the logs of this run logs/[label]
+    log_dir = os.path.join("logs", label)
+    # creates the directory if it does not exist, and does nothing if it already exists
+    os.makedirs(log_dir, exist_ok=True)
+    # procs: list of subprocesses (server and clients), files: stored opened clients log files
+    procs, files = [], []
     try:
-        print("===================================")
-        print("       CDDAP BASELINE TEST")
-        print("===================================")
-
-        # ---------------------------------
-        # 1. Start the server
-        # ---------------------------------
-
-        print("\nStarting server...")
-
-        server_command = [
-            sys.executable,
-            "server.py",
-            "--host", "0.0.0.0",
-            "--port", str(SERVER_PORT),
-            "--clients", str(NUMBER_OF_CLIENTS),
-            "--commands", str(NUMBER_OF_COMMANDS),
-            "--out-root", str(run_dir),
-            "--label", "baseline"
-        ]
-
-        server_process, server_log = start_process(
-            server_command,
-            run_dir / "server_console.log"
-        )
-
-        processes.append(server_process)
-        log_files.append(server_log)
-
-        # Give the server time to start
-        time.sleep(1)
-
-        if server_process.poll() is not None:
-            raise RuntimeError(
-                "Server stopped unexpectedly. Check server_console.log."
-            )
-
-        print("Server started successfully.")
-
-        # ---------------------------------
-        # 2. Start four clients
-        # ---------------------------------
-
-        for client_id in range(1, NUMBER_OF_CLIENTS + 1):
-
-            print(f"Starting client {client_id}...")
-
-            client_command = [
-                sys.executable,
-                "client.py",
-                "--host", SERVER_HOST,
-                "--port", str(SERVER_PORT),
-                "--client-id", str(client_id),
-                "--rounds", str(CLIENT_ROUNDS),
-                "--interval", str(CLIENT_INTERVAL),
-                "--listen", str(CLIENT_LISTEN_TIME),
-                "--log-dir", str(client_log_dir)
-            ]
-
-            client_process, client_log = start_process(
-                client_command,
-                run_dir / f"client_{client_id}_console.log"
-            )
-
-            processes.append(client_process)
-            log_files.append(client_log)
-
-            time.sleep(0.5)
-
-        print("\nAll four clients have been started.")
-
-        # ---------------------------------
-        # 3. Wait for the server to finish
-        # ---------------------------------
-
-        print("\nWaiting for the server to complete the baseline test...")
-
-        return_code = server_process.wait(timeout=SERVER_TIMEOUT)
-
-        if return_code == 0:
-            print("\nServer completed the baseline test successfully.")
-        else:
-            print(f"\nServer exited with error code {return_code}.")
-            print("Check server_console.log for details.")
-
-        # ---------------------------------
-        # 4. Stop remaining client processes
-        # ---------------------------------
-
-    except subprocess.TimeoutExpired:
-        print("\nError: Server took too long to finish.")
-
-    except Exception as error:
-        print(f"\nError: {error}")
-
+        # start the server as a subprocess, passing the necessary arguments to it(normally are default ones)
+        server = subprocess.Popen([
+            sys.executable, args.server, "--port", str(args.port),
+            "--clients", str(args.clients), "--commands", str(args.commands),
+            "--lead-ms", str(args.lead_ms), "--tolerance-ms", str(args.tolerance_ms),
+            "--label", label])
+        # add the server to list procs
+        procs.append(server)
+        # server need time to start python,create UDP socket, bind to port, and listen for clients
+        time.sleep(0.5)
+        # calculate the time the clients must listen for the EXCUTE_AT command from the server
+        listen = args.commands * 1.2 + 8
+        for i in range(args.clients):  # starting the clients
+            # open a log file for the client to store its console output ex:client_1_stdout.txt, client_2_stdout.txt, etc
+            out = open(os.path.join(
+                log_dir, f"client_{i + 1}_stdout.txt"), "w")
+            files.append(out)  # add the client log file to the list of files
+            procs.append(subprocess.Popen(  # open a subprocess for the client, passing the necessary arguments to it(normally are default ones) an adding it to list of procs
+                [sys.executable, args.client, "--port", str(args.port),
+                 "--client-id", str(i + 1),
+                 "--fake-offset-ms", str(FAKE_MS[i % len(FAKE_MS)]),
+                 "--listen", str(listen), "--log-dir", log_dir],
+                stdout=out, stderr=subprocess.STDOUT))
+        try:
+            # wait() method waits for the server process to complete, runner waits for max of (commands * 2 + 30) seconds
+            server.wait(timeout=args.commands * 2 + 30)
+        except subprocess.TimeoutExpired:  # if server does not finish in time print a message and return None
+            print("server did not finish in time")
+            return None
     finally:
-        print("\nStopping remaining processes...")
+        for p in procs:
+            if p.poll() is None:  # check if the process is still running, if so terminate it
+                p.terminate()
+        for f in files:  # closing all log files
+            f.close()
 
-        for process in reversed(processes):
-            stop_process(process)
-
-        for log_file in log_files:
-            log_file.close()
-
-        print("\nBaseline test finished.")
-        print(f"Results saved in:\n{run_dir}")
+    folders = sorted(glob.glob(os.path.join("results", f"*_{label}")))
+    if not folders:
+        return None
+    # returns all rows of the commands.csv file and the last folder in the results directory for this run
+    with open(os.path.join(folders[-1], "commands.csv")) as f:
+        return list(csv.DictReader(f)), folders[-1]
 
 
-if __name__ == "__main__":
-    main()
+# all_divs: list of all divergences from all runs, all_ok: boolean indicating if all runs passed the acceptance criterion
+all_divs, all_ok = [], True
+for n in range(1, args.runs + 1):
+    # giving each run a different label
+    label = args.label if args.runs == 1 else f"{args.label}_run{n}"
+    print(f"\n===== baseline run {n}/{args.runs} ({label}) =====")
+
+    # CALLING run_once() function to run the baseline scenario once and get the results
+    res = run_once(label)
+    if res is None:
+        all_ok = False
+        continue
+    rows, folder = res  # extracting csv results
+    # cal how many commands passed the tolerance check
+    passed = sum(int(r["within_tolerance"]) for r in rows)
+    # list containing the no empty divergence values for each command
+    divs = [float(r["divergence_ms"]) for r in rows if r["divergence_ms"]]
+    all_divs += divs
+    # determining if the run is passed or failed
+    ok = bool(rows) and passed == len(rows) == args.commands
+    all_ok = all_ok and ok
+    print(f"run {n}: {passed}/{len(rows)} commands within +/-{args.tolerance_ms} ms"  # printing the result of each run
+          f"  -> {'PASS' if ok else 'FAIL'}   (data: {folder})")
+
+print("\n===== BASELINE SUMMARY =====")
+if all_divs:
+    print(f"execution divergence over {args.runs} run(s), ms:  "
+          f"min {min(all_divs):.2f} / median {statistics.median(all_divs):.2f} / "
+          f"max {max(all_divs):.2f}")
+print(f"acceptance (all clients within +/-{args.tolerance_ms} ms): "
+      f"{'PASS' if all_ok else 'FAIL'}")
+sys.exit(0 if all_ok else 1)
