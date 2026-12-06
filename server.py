@@ -164,13 +164,17 @@ class Server:
         fields = (["command_id", "seq", "lead_ms", "target_us"]
                   + [f"c{c}_exec_us" for c in client_ids]
                   + [f"c{c}_err_ms" for c in client_ids]
-                  + ["divergence_ms", "misses", "missing", "within_tolerance"])
+                  + ["divergence_ms", "misses", "missing", "within_tolerance", "flag"])
         f = open(os.path.join(self.out_dir, "commands.csv"), "w", newline="")
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
 
         seq, lead_ms = 1, float(self.args.lead_ms)
         divs, passed = [], 0
+        #taba3 milestoen2 
+        confirmed = {c: 0 for c in client_ids}
+        #just this
+
         for idx in range(self.args.commands):
             lead_ms = max(LEAD_MIN_MS, min(LEAD_MAX_MS, lead_ms))
             target, got = self.run_command(idx, seq, int(lead_ms), client_ids)
@@ -181,11 +185,28 @@ class Server:
             div = (max(ok.values()) - min(ok.values())) / 1000 if len(ok) >= 2 else None
             good = (div is not None and div <= self.args.tolerance_ms
                     and not misses and not missing)
+            
+            #milestone 2: flag problems and log them
+            flags = []
+            if div is not None and div > self.args.tolerance_ms:
+                flags.append("TOLERANCE_EXCEEDED")
+                self.plog.event("TOLERANCE_EXCEEDED", seq=seq,
+                                note=f"divergence {div:.3f} ms > {self.args.tolerance_ms} ms")
+            if misses:
+                flags.append(f"DEADLINE_MISS:{misses}")
+            for c in missing:          # a client that never confirmed: log it and carry on
+                self.plog.event("CONFIRM_TIMEOUT", seq=seq, client_id=c,
+                                note=f"no ACTION_CONFIRM within {self.args.confirm_grace_ms} ms of the deadline")
+            if missing:
+                flags.append("NO_CONFIRM:" + ",".join(map(str, missing)))
+            for c in got:
+                confirmed[c] += 1
+            #milestone 2
 
             row = {"command_id": idx, "seq": seq, "lead_ms": int(lead_ms), "target_us": target,
                    "divergence_ms": "" if div is None else f"{div:.3f}",
                    "misses": misses, "missing": ";".join(map(str, missing)),
-                   "within_tolerance": int(good)}
+                   "within_tolerance": int(good),"flag": ";".join(flags)}
             for c in client_ids:
                 row[f"c{c}_exec_us"] = ok.get(c, "")
                 row[f"c{c}_err_ms"] = f"{(ok[c] - target) / 1000:.3f}" if c in ok else ""
@@ -197,7 +218,7 @@ class Server:
             passed += good
             print(f"[cmd {idx:2d}] lead={int(lead_ms)}ms div="
                   f"{'n/a' if div is None else f'{div:.2f}ms'} "
-                  f"miss={misses} missing={missing} {'OK' if good else 'FAIL'}")
+                  f"miss={misses} missing={missing} {'OK' if good else 'FAIL ' + ';'.join(flags)}")
 
             if self.args.adaptive:   # original mechanism #1: adapt lead time to deadline misses
                 lead_ms = lead_ms * 1.25 if (misses or missing) else lead_ms - 10
@@ -212,6 +233,11 @@ class Server:
             print(f"divergence ms  min/median/max: {min(divs):.2f} / "
                   f"{statistics.median(divs):.2f} / {max(divs):.2f}")
         print(f"stray confirms: {self.stray_confirms}, duplicate confirms: {self.dup_confirms}")
+        
+        #mile stone 2 pt2
+        for c in client_ids:
+            print(f"client {c}: replied to {confirmed[c]}/{self.args.commands} commands")
+        #milestoen pt 2 end
 
     def close(self):
         self.stop.set()
