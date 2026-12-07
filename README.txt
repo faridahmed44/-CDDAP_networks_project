@@ -50,6 +50,7 @@ Offset = ((t2 - t1) + (t3 - t4)) / 2        server time = client time + offset
   python run_baseline.py                  # 4 clients, 50 commands (about 40 s)
   python run_baseline.py --commands 10    # quick demo (about 10 s)
   python run_baseline.py --runs 5         # repeat 5 times
+  python run_baseline.py --repeats 3 --adaptive  # forward Milestone 2 server flags
  
 The script starts the server and 4 clients (each with a different fake clock error:+2300, -1000, 0, +500 ms),
 waits for the run to finish, and checks that all clients
@@ -97,9 +98,12 @@ Max packet size: 64 bytes. Full details: docs/mini-rfc.md.
  
 ## 10. Status
  
-Milestone 1: done (join, sync, EXECUTE_AT, ACTION_CONFIRM, logs, baseline script).
-Milestone 2 (planned): rolling-average offset, periodic background sync, netem
-scenarios (delay, jitter, bursty loss), pcaps, 5 repeats per scenario.
+Milestone 1: done on main (join, sync, EXECUTE_AT, ACTION_CONFIRM, logs, baseline script).
+Milestone 2 (integration in progress - B/C/D branches not yet merged into main):
+  - Protocol & RFC (Member A): updated in docs/mini-rfc.md; run_baseline.py forwards --adaptive/--repeats/--repeat-gap-ms; client.py seen_exec early-arrival bug fixed on main.
+  - Server (Member B): --repeats and --adaptive in server.py on main; CONFIRM_TIMEOUT & flag logging unmerged on origin/Server_MemberB.
+  - Client (Member C): ClockSync rolling lowest-RTT filter & continuous sync unmerged on origin/memberC_with_join (main still uses Milestone 1 best_sample).
+  - Experiments (Member D): netem scripts, run_experiments.sh, analyze.py, pcaps, and summary.csv unmerged on origin/feature/protocol-MemberD.
  
 ## 12. Team
  

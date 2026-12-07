@@ -162,13 +162,13 @@ class Client:
             print(f"  duplicate EXECUTE_AT seq {msg.seq} ignored")
             return
 
-        
-        self.seen_exec.add(msg.seq)
         best = cs.best_sample(self.samples)
-
         if best is None:
+            # not marked as seen, so a repeated copy can still be used later
             print(f"  EXECUTE_AT seq {msg.seq}: cannot convert, no sync sample yet")
             return
+
+        self.seen_exec.add(msg.seq)
         local_target = cs.server_to_local(msg.target_us, best.offset_us)
         remaining_ms = (local_target - t_recv) / 1000
 

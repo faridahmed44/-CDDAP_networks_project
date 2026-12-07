@@ -54,6 +54,7 @@ cd CDDAP_networks_project
 python run_baseline.py                  # 4 clients, 50 commands (about 40 s)
 python run_baseline.py --commands 10    # quick demo (about 10 s)
 python run_baseline.py --runs 5         # repeat 5 times
+python run_baseline.py --repeats 3 --adaptive  # forward Milestone 2 server flags
 ```
 
 The script starts the server and 4 clients (each with a different fake clock error: +2300, -1000, 0, +500 ms), waits for the run to finish, and checks that all clients execute within ±5 ms of each other. The last line shows `PASS` or `FAIL` (exit code 0 = PASS).
@@ -108,8 +109,12 @@ Messages: `JOIN`, `JOIN_ACK`, `SYNC_REQ`, `SYNC_RESP`, `EXECUTE_AT`, `ACTION_CON
 
 ## 10. Status
 
-- **Milestone 1:** done (join, sync, EXECUTE_AT, ACTION_CONFIRM, logs, baseline script).
-- **Milestone 2 (planned):** rolling-average offset, periodic background sync, netem scenarios (delay, jitter, bursty loss), pcaps, 5 repeats per scenario.
+- **Milestone 1:** done on `main` (`JOIN`, `JOIN_ACK`, `SYNC_REQ`/`SYNC_RESP`, `EXECUTE_AT`, `ACTION_CONFIRM`, logs, baseline script).
+- **Milestone 2 (integration in progress — not yet merged into `main`):**
+  - **Protocol & Mini-RFC (Member A):** updated in `docs/mini-rfc.md` (`JOIN`/`JOIN_ACK`, procedures, FSMs, reliability/timers, `netem` experiment plan, worked trace, NTP/PTP comparison, and limitations); `run_baseline.py` now forwards `--adaptive`, `--repeats`, and `--repeat-gap-ms`; `client.py` `seen_exec` early-arrival bug fixed on `main`.
+  - **Server (Member B):** `--repeats` and `--adaptive` are in `server.py` on `main`; `CONFIRM_TIMEOUT` event & `flag` column logging remain unmerged on `origin/Server_MemberB`.
+  - **Client (Member C):** `ClockSync` rolling-average lowest-RTT filter & continuous background sync remain unmerged on `origin/memberC_with_join` (`main` still uses Milestone 1 `best_sample`).
+  - **Experiments (Member D):** `netem_apply.sh`, `netem_remove.sh`, `run_experiments.sh`, `analyze.py`, pcaps, and `summary.csv` remain unmerged on `origin/feature/protocol-MemberD`.
 
 ## 11. Team
 

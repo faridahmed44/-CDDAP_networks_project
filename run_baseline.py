@@ -28,6 +28,12 @@ ap.add_argument("--port", type=int, default=12000)
 ap.add_argument("--lead-ms", type=int, default=500)
 # max divergence allowed between clients for a command to be considered "within tolerance"
 ap.add_argument("--tolerance-ms", type=float, default=5.0)
+ap.add_argument("--adaptive", action="store_true",
+                help="forward --adaptive to server.py (adapt lead time to misses)")
+ap.add_argument("--repeats", type=int, default=None,
+                help="forward --repeats N to server.py (redundant EXECUTE_AT copies)")
+ap.add_argument("--repeat-gap-ms", type=int, default=None,
+                help="forward --repeat-gap-ms N to server.py")
 ap.add_argument("--runs", type=int, default=1,
                 help="repeat the scenario this many times")
 # give name for the experiment, so that the results can be stored in a folder with this name
@@ -52,11 +58,19 @@ def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, res
     procs, files = [], []
     try:
         # start the server as a subprocess, passing the necessary arguments to it(normally are default ones)
-        server = subprocess.Popen([
+        server_cmd = [
             sys.executable, args.server, "--port", str(args.port),
             "--clients", str(args.clients), "--commands", str(args.commands),
             "--lead-ms", str(args.lead_ms), "--tolerance-ms", str(args.tolerance_ms),
-            "--label", label])
+            "--label", label,
+        ]
+        if args.adaptive:
+            server_cmd.append("--adaptive")
+        if args.repeats is not None:
+            server_cmd.extend(["--repeats", str(args.repeats)])
+        if args.repeat_gap_ms is not None:
+            server_cmd.extend(["--repeat-gap-ms", str(args.repeat_gap_ms)])
+        server = subprocess.Popen(server_cmd)
         # add the server to list procs
         procs.append(server)
         # server need time to start python,create UDP socket, bind to port, and listen for clients

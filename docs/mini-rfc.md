@@ -95,10 +95,12 @@ All timestamps are stored as unsigned 64-bit integers and measured in microsecon
 
 The timestamp field has a different meaning depending on the message:
 
+- `JOIN`: Time when the client sends the registration request.
+- `JOIN_ACK`: Time when the server sends the registration acknowledgment.
 - `SYNC_REQ`: Time when the client sends the request.
 - `SYNC_RESP`: Time when the server sends the response.
 - `EXECUTE_AT`: Time when the server sends the command.
-- `ACTION_CONFIRM`: Actual time when the client executes the action.
+- `ACTION_CONFIRM`: Actual time when the client executes the action (or detects the miss).
 
 The timestamps are generated using:
 
@@ -110,7 +112,7 @@ time.time_ns() // 1000
 
 ## 3. Message Types
 
-CDDAP uses four main message types.
+CDDAP uses **six message types** covering registration (INIT), clock synchronization, scheduled command dispatch, and execution confirmation.
 
 | Message | Value | Direction | Purpose |
 |---|---:|---|---|
@@ -118,6 +120,8 @@ CDDAP uses four main message types.
 | `SYNC_RESP` | 2 | Server → Client | Sends the timestamps needed for synchronization. |
 | `EXECUTE_AT` | 3 | Server → Clients | Sends a scheduled action. |
 | `ACTION_CONFIRM` | 4 | Client → Server | Reports the result of an action. |
+| `JOIN` | 5 | Client → Server | Registers a client with the server (`INIT` step). |
+| `JOIN_ACK` | 6 | Server → Client | Confirms or rejects a client's `JOIN` request. |
 
 ### 3.1 SYNC_REQ
 
@@ -265,11 +269,42 @@ ExecutionTime_{server} = ExecutionTime_{client} + Offset
 
 **Total packet size: 14 + 9 = 23 bytes.**
 
+### 3.5 JOIN
+
+Before synchronizing or receiving commands, each client sends `JOIN` to register its `client_id` and UDP endpoint with the server.
+
+- **Direction:** Client → Server
+- **Header `client_id`:** Non-zero client identifier (`1..255`; `0` is reserved for the server).
+- **Header timestamp:** Client local time when `JOIN` is sent.
+- **Payload:** No payload (`struct.Struct("!")`).
+
+**Total packet size: 14 bytes.**
+
+### 3.6 JOIN_ACK
+
+The server replies to `JOIN` with `JOIN_ACK` indicating whether registration succeeded.
+
+- **Direction:** Server → Client
+- **Header timestamp:** Server time when `JOIN_ACK` is sent.
+- **Payload:**
+
+| Field | Data Type | Size | Description |
+|---|---|---:|---|
+| `status` | uint8 | 1 byte | `0` (`STATUS_OK`) if accepted, `1` (`STATUS_JOIN_REJECTED`) if rejected. |
+
+```python
+PAYLOADS[JOIN_ACK] = struct.Struct("!B")
+```
+
+A `JOIN` is rejected (`STATUS_JOIN_REJECTED = 1`) if `client_id == 0`, if `client_id` is already registered to a different `(ip, port)`, or if a new client arrives after the command run has already started. A repeated `JOIN` from the same `(ip, port)` is idempotently re-acknowledged with `STATUS_OK`.
+
+**Total packet size: 14 + 1 = 15 bytes.**
+
 ---
 
 ## 4. Packet Size Summary
 
-The following table shows the total size of each message, including its header and payload.
+The following table shows the total size of each message, including its 14-byte header and payload.
 
 | Message | Header | Payload | Total |
 |---|---:|---:|---:|
@@ -277,6 +312,8 @@ The following table shows the total size of each message, including its header a
 | `SYNC_RESP` | 14 bytes | 16 bytes | 30 bytes |
 | `EXECUTE_AT` | 14 bytes | 10 bytes | 24 bytes |
 | `ACTION_CONFIRM` | 14 bytes | 9 bytes | 23 bytes |
+| `JOIN` | 14 bytes | 0 bytes | 14 bytes |
+| `JOIN_ACK` | 14 bytes | 1 byte | 15 bytes |
 
 The implementation also defines:
 
@@ -284,26 +321,45 @@ The implementation also defines:
 MAX_PACKET = 64
 ```
 
-This sets a maximum packet size of 64 bytes, leaving some extra space for possible future changes.
+This sets a hard upper bound of 64 bytes per datagram, verified at import time by an assertion in `protocol.py` and checked in both `pack()` and `unpack()`.
 
 ---
 
 ## 5. Sample Packets
 
-The following examples are taken from the self-test section in `protocol.py`. They show how the messages look after being converted into hexadecimal bytes.
+The following examples are taken directly from the self-test output of `protocol.py`.
 
-### 5.1 SYNC_REQ
+### 5.1 JOIN
 
 ```python
-Message(
-    SYNC_REQ,
-    seq=1,
-    client_id=2,
-    timestamp_us=1000000
-)
+Message(JOIN, seq=0, client_id=2, timestamp_us=900_000)
 ```
 
-Hex representation:
+```text
+01 05 00 00 02 00 00 00 00 00 00 0d bb a0
+```
+
+**Size: 14 bytes.**
+
+### 5.2 JOIN_ACK (Accepted and Rejected)
+
+```python
+Message(JOIN_ACK, seq=0, client_id=2, timestamp_us=910_000, status=STATUS_OK)
+Message(JOIN_ACK, seq=0, client_id=2, timestamp_us=910_000, status=STATUS_JOIN_REJECTED)
+```
+
+```text
+OK:       01 06 00 00 02 00 00 00 00 00 00 0d e2 b0 00
+REJECTED: 01 06 00 00 02 00 00 00 00 00 00 0d e2 b0 01
+```
+
+**Size: 15 bytes.**
+
+### 5.3 SYNC_REQ
+
+```python
+Message(SYNC_REQ, seq=1, client_id=2, timestamp_us=1_000_000)
+```
 
 ```text
 01 01 00 01 02 00 00 00 00 00 00 0f 42 40
@@ -311,20 +367,12 @@ Hex representation:
 
 **Size: 14 bytes.**
 
-### 5.2 SYNC_RESP
+### 5.4 SYNC_RESP
 
 ```python
-Message(
-    SYNC_RESP,
-    seq=1,
-    client_id=2,
-    timestamp_us=745000,
-    t1_echo_us=1000000,
-    t2_us=740000
-)
+Message(SYNC_RESP, seq=1, client_id=2, timestamp_us=745_000,
+        t1_echo_us=1_000_000, t2_us=740_000)
 ```
-
-Hex representation:
 
 ```text
 01 02 00 01 02 00 00 00 00 00 00 0b 5e 28
@@ -334,21 +382,12 @@ Hex representation:
 
 **Size: 30 bytes.**
 
-### 5.3 EXECUTE_AT
+### 5.5 EXECUTE_AT
 
 ```python
-Message(
-    EXECUTE_AT,
-    seq=7,
-    timestamp_us=745000,
-    target_us=1245000,
-    action=ACTION_FIRE,
-    repeat_idx=1,
-    flags=FLAG_REPEAT
-)
+Message(EXECUTE_AT, seq=7, timestamp_us=745_000, target_us=1_245_000,
+        action=ACTION_FIRE, repeat_idx=1, flags=FLAG_REPEAT)
 ```
-
-Hex representation:
 
 ```text
 01 03 00 07 00 01 00 00 00 00 00 0b 5e 28
@@ -357,20 +396,12 @@ Hex representation:
 
 **Size: 24 bytes.**
 
-### 5.4 ACTION_CONFIRM
+### 5.6 ACTION_CONFIRM
 
 ```python
-Message(
-    ACTION_CONFIRM,
-    seq=7,
-    client_id=2,
-    timestamp_us=1545000,
-    status=STATUS_OK,
-    offset_us=-300000
-)
+Message(ACTION_CONFIRM, seq=7, client_id=2, timestamp_us=1_545_000,
+        status=STATUS_OK, offset_us=-300_000)
 ```
-
-Hex representation:
 
 ```text
 01 04 00 07 02 00 00 00 00 00 00 17 93 28
@@ -381,15 +412,151 @@ Hex representation:
 
 ---
 
-## 6. Error Handling
+## 6. Protocol Procedures and State Machines
 
-The protocol uses a custom exception called `ProtocolError` to handle invalid packets.
+A CDDAP session progresses through four phases:
 
-The `unpack()` function checks the received packet before processing it. It raises an error if:
+1. **Registration (`JOIN` / `JOIN_ACK`):**
+   - Each client sends `JOIN` (retrying up to 3 times on timeout) until it receives `JOIN_ACK(STATUS_OK)`.
+   - The server waits until at least `--clients` (default `4`) distinct clients register, then waits `--settle-s` (default `2.0` s) so clients complete initial warm-up sync rounds before the first command.
+   - Once the command loop starts (`started` event), late `JOIN`s from unknown endpoints are rejected with `STATUS_JOIN_REJECTED`.
 
-- The packet is shorter than the header.
-- The protocol version is incorrect.
-- The message type is not supported.
-- The payload size does not match the expected size.
+2. **Clock Synchronization (`SYNC_REQ` / `SYNC_RESP`):**
+   - Clients perform fast warm-up sync rounds (`--rounds 5`, `--interval 0.2` s) and then continue syncing periodically (`--sync-interval 1.0` s) throughout the run.
+   - The server stamps `t2` immediately upon `recvfrom()` and `t3` immediately before `sendto()`, ignoring `SYNC_REQ` from unregistered addresses.
+   - The client computes `RTT = (t4 - t1) - (t3 - t2)` and `offset = ((t2 - t1) + (t3 - t4)) // 2`, feeding the sample into `ClockSync`.
 
-The project also includes a self-test that checks whether valid messages can be packed and unpacked correctly and whether invalid packets are rejected.
+3. **Scheduled Command Dispatch (`EXECUTE_AT`):**
+   - For each command `idx` with sequence `seq` (wrapping modulo `65536` via `next_seq()`), the server chooses `target_us = now_us() + lead_ms * 1000` (with `lead_ms` clamped to `[300, 1000]` ms) and sends `EXECUTE_AT` to every registered client.
+   - On receiving `EXECUTE_AT`, a client checks `seq in seen_exec`; duplicates (including redundant repeats) are dropped immediately.
+   - Otherwise, the client converts `target_local_us = target_server_us - offset_us`. If `now >= target_local_us`, the client drops execution, logs `DEADLINE_MISS`, and sends `ACTION_CONFIRM` with `status=STATUS_DEADLINE_MISS` and `flags=FLAG_LATE`.
+   - If the deadline is still in the future, the client sleeps until ~`1–2 ms` before `target_local_us` and busy-waits the final millisecond(s) for sub-millisecond precision.
+
+4. **Verification (`ACTION_CONFIRM`):**
+   - The client sends `ACTION_CONFIRM` with its local execution timestamp (`timestamp_us`), `status`, and the `offset_us` used.
+   - The server converts `exec_server_us = m.timestamp_us + m.offset_us` and waits up to `target_us + confirm_grace_ms * 1000` (default `300 ms`) for all clients to reply.
+   - Execution divergence for the command is `max(ok_times) - min(ok_times)` in ms. Commands exceeding `--tolerance-ms`, having deadline misses, or missing confirmations (`CONFIRM_TIMEOUT`) are flagged in `commands.csv` and `packets.csv`.
+
+```text
+Client FSM:
+  [INIT] --(send JOIN / recv JOIN_ACK OK)--> [SYNCING]
+  [SYNCING] --(periodic SYNC_REQ/RESP)--> [SYNCING]
+  [SYNCING] --(recv new EXECUTE_AT, future)--> [WAITING_EXEC] --(busy-wait + fire + send ACTION_CONFIRM)--> [SYNCING]
+  [SYNCING] --(recv new EXECUTE_AT, past)----> [SEND LATE ACTION_CONFIRM] --> [SYNCING]
+  [SYNCING] --(recv duplicate seq)-----------> [DROP DUPLICATE] --> [SYNCING]
+
+Server FSM:
+  [WAIT_CLIENTS] --(N clients JOINed + settle_s)--> [RUNNING]
+  [RUNNING] --(SYNC_REQ from registered)--> [send SYNC_RESP] --> [RUNNING]
+  [RUNNING] --(next cmd: broadcast EXECUTE_AT x repeats)--> [WAIT_CONFIRMS]
+  [WAIT_CONFIRMS] --(all confirmed OR confirm_grace_ms expired)--> [LOG & ADAPT] --> [RUNNING / DONE]
+```
+
+---
+
+## 7. Reliability, Timers, and Original Mechanisms
+
+Because UDP provides no delivery or ordering guarantees, CDDAP combines standard timeout/deduplication logic with two original mechanisms:
+
+1. **Redundant `EXECUTE_AT` Transmission + Sequence Deduplication (Original Mechanism #1):**
+   - When `--repeats R` (`R > 1`) is enabled on `server.py`, the server sends `R` copies of each `EXECUTE_AT` carrying the **same `seq`**, `repeat_idx = 0..R-1`, and `FLAG_REPEAT` (`0x01`) on copies `1..R-1`, spaced by `--repeat-gap-ms` (default `5 ms`) so burst losses do not wipe out all copies together.
+   - Clients track `seen_exec` (a set of handled `seq` numbers) and execute each command at most once.
+
+2. **Adaptive Lead Time (`--adaptive`) (Original Mechanism #2):**
+   - After each command, `server.py` adjusts `lead_ms` within `[300, 1000]` ms: if any client missed the deadline or failed to confirm (`misses` or `missing`), `lead_ms` increases (`lead_ms * 1.25`); otherwise it gradually tightens (`lead_ms - 10` ms) to keep responsiveness high under good conditions.
+
+3. **Lowest-RTT Rolling-Window Offset Filter (`ClockSync`):**
+   - Rather than trusting a single sync sample (which can be skewed by queuing jitter), `ClockSync(window=10, best_k=5)` keeps the last `window` samples in a bounded `deque` and averages the `best_k` samples with the lowest RTT. Low-RTT samples have minimal asymmetric queuing delay and yield far tighter clock estimates under jitter.
+
+4. **Timers & Bounds Summary:**
+   - `JOIN` retry timeout: `1.0 s`, up to `3` attempts.
+   - `settle_s`: `2.0 s` after all clients join before the first `EXECUTE_AT`.
+   - `lead_ms`: `300–1000 ms` (default `500 ms`).
+   - `confirm_grace_ms`: `300 ms` past `target_us` before logging `CONFIRM_TIMEOUT`.
+   - `repeat_gap_ms`: `5 ms` between redundant `EXECUTE_AT` copies.
+
+---
+
+## 8. Experiment Plan and `netem` Commands
+
+Experiments run on Linux loopback (`lo`) using `tc netem` via `netem_apply.sh`, `netem_remove.sh`, and `run_experiments.sh`: **4 scenarios × 5 repeats × 50 commands** with deterministic seeds `101..105` and `tcpdump` captures in `results/pcaps/`.
+
+| Scenario | Acceptance Limit | Exact `tc` Command (`DEV=lo`) |
+|---|---|---|
+| `baseline` | `<= 5 ms` | *(no `tc` rule applied; loopback only)* |
+| `delay50` | `<= 15 ms` | `sudo tc qdisc add dev lo root netem delay 50ms seed <SEED>` |
+| `jitter` | `<= 25 ms` | `sudo tc qdisc add dev lo root netem delay 40ms 20ms seed <SEED>` |
+| `loss` | `INFO` (verify late/lost handling) | `sudo tc qdisc add dev lo root netem loss gemodel 0.53% 10% seed <SEED>` |
+
+> **Note on the `loss` scenario:** Linux `tc netem` does not support a `loss 5% burst 10%` syntax directly; therefore `netem_apply.sh` uses the Gilbert-Elliot model `loss gemodel 0.53% 10%` (`p = 0.53%`, `r = 10%`), which produces ≈ 5% average packet loss (`p / (p + r) ≈ 5.03%`) with a mean burst length of `1 / r = 10` packets.
+
+Cleanup after every run (`netem_remove.sh`):
+
+```bash
+sudo tc qdisc del dev lo root 2>/dev/null || true
+```
+
+Packet capture command used during each run (`run_experiments.sh`):
+
+```bash
+sudo tcpdump -i lo -U -n -Z "$(id -un)" -w "results/pcaps/<label>.pcap" "udp port 12000"
+```
+
+---
+
+## 9. Worked Trace (From Actual Run `loss_seed101_run1`)
+
+The excerpt below is taken from `results/20261130_153424_loss_seed101_run1/packets.csv` and `commands.csv` (server timestamps in µs):
+
+```text
+ts_us             dir  type            seq  cid  flags  peer              size
+1796045664845712  RX   JOIN              0    1      0  127.0.0.1:34495     14
+1796045664846361  TX   JOIN_ACK          0    1      0  127.0.0.1:34495     15
+...
+1796045664848879  RX   SYNC_REQ          1    1      0  127.0.0.1:34495     14
+1796045664849375  TX   SYNC_RESP         1    1      0  127.0.0.1:34495     30
+...
+1796045666938890  TX   EXECUTE_AT        1    1      0  127.0.0.1:34495     24
+1796045666940273  TX   EXECUTE_AT        1    2      0  127.0.0.1:57516     24
+1796045666941061  TX   EXECUTE_AT        1    3      0  127.0.0.1:59960     24
+1796045666941873  TX   EXECUTE_AT        1    4      0  127.0.0.1:47248     24
+1796045667441171  RX   ACTION_CONFIRM    1    1      0  127.0.0.1:34495     23
+1796045667443181  RX   ACTION_CONFIRM    1    3      0  127.0.0.1:59960     23
+1796045667444387  RX   ACTION_CONFIRM    1    2      0  127.0.0.1:57516     23
+1796045667445626  RX   ACTION_CONFIRM    1    4      0  127.0.0.1:47248     23
+```
+
+For `command_id=0, seq=1`, the server scheduled `target_us = 1796045667438872` (`lead_ms = 500`). All four clients executed within `3–5 µs` of the target (`c1=1796045667438875`, `c2=1796045667438876`, `c3=1796045667438877`, `c4=1796045667438875`), giving `divergence_ms = 0.002` ms (`within_tolerance = 1`).
+
+---
+
+## 10. Why CDDAP Differs from NTP and PTP
+
+| Aspect | NTP (Network Time Protocol) | PTP (IEEE 1588) | CDDAP |
+|---|---|---|---|
+| **Primary goal** | Continuous global wall-clock discipline across the internet | Sub-microsecond LAN clock sync via hardware timestamping | Coordinated future action execution across a small UDP group |
+| **Action scheduling** | None (time sync only) | None (time sync only) | Built-in `EXECUTE_AT` + `ACTION_CONFIRM` verification |
+| **Complexity & footprint** | Complex stratum hierarchy, 48-byte+ packets, PLL/FLL OS daemon | Requires PTP-aware NICs/switches for hardware timestamps | Minimal 14-byte header, max 64-byte UDP datagrams, pure Python stdlib |
+| **Asymmetry / jitter handling** | Multi-peer intersection & clustering | Peer-delay / E2E hardware path measurement | Sliding window (`ClockSync`) averaging lowest-RTT samples |
+| **Loss resilience** | Periodic polling | Multicast announce/sync | Redundant `EXECUTE_AT` (`FLAG_REPEAT`) + `seq` deduplication |
+
+CDDAP borrows the standard four-timestamp `(t1, t2, t3, t4)` RTT/offset model from NTP/SNTP, but pairs it directly with deadline-driven command dispatch (`EXECUTE_AT`) and server-side divergence auditing (`ACTION_CONFIRM`), which neither NTP nor PTP provides out of the box.
+
+---
+
+## 11. Error Handling and Limitations
+
+The protocol uses a custom exception called `ProtocolError` (subclass of `ValueError`) to handle invalid packets. Both `pack()` and `unpack()` enforce strict validation:
+
+- Packet length exceeds `MAX_PACKET` (64 bytes) or is shorter than `HEADER_SIZE` (14 bytes).
+- Unsupported `version` (`!= 1`) or unknown `msg_type`.
+- Payload length does not match `PAYLOADS[msg_type].size`.
+- Any field is non-integer (including `bool`) or outside its unsigned/signed integer range (`_check_fields()`).
+
+**Known Limitations:**
+- **Symmetric delay assumption:** `offset = ((t2 - t1) + (t3 - t4)) / 2` assumes equal forward and reverse network delays; persistent asymmetric routing introduces a constant offset error equal to half the path asymmetry.
+- **Software timestamping & OS scheduling:** User-space `time.time_ns() // 1000` and OS scheduler wakeups limit precision compared to kernel/NIC hardware timestamping (mitigated by the 1–2 ms busy-wait window).
+- **No authentication or encryption:** UDP packets are unauthenticated, making CDDAP suitable for controlled lab/LAN experiments rather than untrusted public networks.
+- **No `ACTION_CONFIRM` retransmission:** If an `ACTION_CONFIRM` is dropped on the return path, the client already executed the action, so the server records `CONFIRM_TIMEOUT` even though the action ran.
+
+The project includes `test_protocol.py` (14 unit tests) and `protocol.py`'s self-test to verify valid round-trips, byte order, sequence wrap-around, and rejection of malformed or out-of-range packets.
