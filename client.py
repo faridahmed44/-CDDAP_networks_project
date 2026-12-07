@@ -114,7 +114,7 @@ class Client:
                                 msg.client_id, f"{addr[0]}:{addr[1]}", "")
             return msg, t_recv
 
-    # JOIN----> register with the server before syncing ma3ah                                                                                                                                                                                 
+    #? JOIN----> register with the server before syncing ma3ah                                                                                                                                                                                 
     def join(self, tries=3):#! true if acceted ad false if rejected, None if no reply
         #! 3 join attempts before failure
        

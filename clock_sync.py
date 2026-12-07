@@ -60,7 +60,7 @@ def mean_offset(samples):                 #! |-> floor division --> round to a w
 
 
 #?------------------------------------------------------------------------------
-# MILESTONE 2: rolling average
+#! MILESTONE 2: rolling average
 # keeps only the last `window` samples (old ones fall out automatically)
 # and averages the offsets of the `best_k` samples with the lowest RTT,
 # so one slow (high RTT) sample can't pull the offset away
