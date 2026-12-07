@@ -24,7 +24,15 @@ class PacketLog:
             self._w.writerow([ts_us or P.now_us(), direction,
                               P.MSG_NAMES[m.msg_type], m.seq, m.client_id,
                               m.flags, f"{addr[0]}:{addr[1]}", size, note])
+    
             self._f.flush()
+    # milestone 2 taba3 server: log events msh fel packet 
+    def event(self, kind, seq="", client_id="", note=""):
+        """One row for something the server noticed, e.g. CONFIRM_TIMEOUT."""
+        with self._lock:
+            self._w.writerow([P.now_us(), "EVT", kind, seq, client_id, "", "", "", note])
+            self._f.flush()
+    #milestone 2 end
 
     def close(self):
         self._f.close()
