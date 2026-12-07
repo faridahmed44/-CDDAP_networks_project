@@ -199,7 +199,7 @@ def main():
         missing = sum(r["missing"] for r in runs)
 
         if limit is None:
-            verdict = "INFO (check late packets were dropped)"
+            verdict = f"INFO (missing confirms: {missing}, late drops: {sum(miss)})"
         else:
             #There must be divergence measurements : bool(check) is True
             #The maximum divergence must be less than or equal to the limit : max(check) <= limit
@@ -222,7 +222,7 @@ def main():
                          "offset_err_max_ms": max(off, default=""), "rule": verdict})
 
     out_path = os.path.join(args.results, "summary.csv")
-    
+
     if out_rows:
         with open(out_path, "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=list(out_rows[0]))

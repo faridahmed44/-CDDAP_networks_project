@@ -95,7 +95,7 @@ for sc in "${SCENARIOS[@]}"; do
     #example: --commands 50
     #example: --tolerance-ms 25
     $PY run_baseline.py --label "$label" --commands "$COMMANDS" \
-        --tolerance-ms "${TOL[$sc]}"
+    --tolerance-ms "${TOL[$sc]}" --repeats "${SRV_REPEATS:-1}"
     rc=$?
 
     stop_capture
@@ -104,6 +104,7 @@ for sc in "${SCENARIOS[@]}"; do
     echo "[$label] run_baseline exit code: $rc (0 = PASS, 1 = FAIL)"
     echo "[$label] pcap: $pcap ($(stat -c %s "$pcap" 2>/dev/null || echo 0) bytes)"
     #Removing the network condition
+    sudo tc -s qdisc show dev lo > "$PCAP_DIR/${label}.tcstats.txt"
     sudo ./netem_remove.sh >/dev/null
   done
 done

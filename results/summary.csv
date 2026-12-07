@@ -1,5 +1,5 @@
 scenario,runs,commands,div_min,div_median,div_max,true_div_min,true_div_median,true_div_max,misses_total,missing_total,commands_without_divergence,rtt_var_median,offset_err_max_ms,rule
-baseline,5,250,0.0,0.001,0.906,0.02,0.081,0.929,0,0,0,0.40469325,0.195,PASS (<= 5 ms)
-delay50,5,250,0.0,0.001,0.804,0.05,0.143,0.572,0,0,0,1.372636899999998,0.266,PASS (<= 15 ms)
-jitter,5,250,0.0,0.001,0.853,8.173,14.415,26.386,0,0,0,258.1917085,17.422,FAIL (<= 25 ms)
-loss,5,250,0.0,0.001,0.101,0.023,0.371,0.75,0,106,27,0.97063035,0.745,INFO (check late packets were dropped)
+baseline,5,250,0.0,0.001,1.127,0.023,0.685,1.45,0,0,0,3.343573929878049,0.051,PASS (<= 5 ms)
+delay50,5,250,0.0,0.001,2.612,0.082,0.685,3.572,0,0,0,2.7695327214839445,0.102,PASS (<= 15 ms)
+jitter,5,250,0.0,0.001,1.547,1.124,7.302,15.143,0,0,0,270.8276775856237,7.874,PASS (<= 25 ms)
+loss,5,250,0.0,0.001,0.529,0.021,0.956,1.936,0,103,23,3.8684493388211383,0.069,"INFO (missing confirms: 103, late drops: 0)"

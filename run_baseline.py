@@ -32,6 +32,8 @@ ap.add_argument("--runs", type=int, default=1,
                 help="repeat the scenario this many times")
 # give name for the experiment, so that the results can be stored in a folder with this name
 ap.add_argument("--label", default="baseline")
+ap.add_argument("--repeats", type=int, default=1,
+                help="copies of each EXECUTE_AT (same seq), Member B's mechanism")
 # read the arguments from the command line and store them in the args variable
 args = ap.parse_args()
 
@@ -55,7 +57,8 @@ def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, res
         server = subprocess.Popen([
             sys.executable, args.server, "--port", str(args.port),
             "--clients", str(args.clients), "--commands", str(args.commands),
-            "--lead-ms", str(args.lead_ms), "--tolerance-ms", str(args.tolerance_ms),
+            "--lead-ms", str(args.lead_ms), "--repeats", str(
+                args.repeats), "--tolerance-ms", str(args.tolerance_ms),
             "--label", label])
         # add the server to list procs
         procs.append(server)
