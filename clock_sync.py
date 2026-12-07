@@ -30,10 +30,10 @@ def local_to_server(local_us: int, offset_us: int) -> int:
 @dataclass
 class SyncSample: #zy box that holds 4 timestamps: t1, t2, t3, t4
 
-    t1: int
-    t2: int
-    t3: int
-    t4: int
+    t1: int   #* client watch when it sends the request to the server
+    t2: int   #* server watch when it receives the request from the client
+    t3: int   #* server watch when it sends the response to the client
+    t4: int   #* client watch when it receives the response from the server
 
     @property #make them behave like variables, but they are actually computed on the fly
     def rtt_us(self) -> int:
@@ -60,16 +60,21 @@ def mean_offset(samples):                 #! |-> floor division --> round to a w
 
 
 #?------------------------------------------------------------------------------
-#! MILESTONE 2: rolling average
-# keeps only the last `window` samples (old ones fall out automatically)
-# and averages the offsets of the `best_k` samples with the lowest RTT,
-# so one slow (high RTT) sample can't pull the offset away
 
+#!clockSync function:
+
+#* remember the last 10 samples, and average the best 5
+#* use the 5 samples with the lowest RTT to compute the offset
+#*stores a new sample if there are already 10 samples, the oldest one is dropped automatically
+#*sort the window by RTT and keep the first best_k
 class ClockSync:
     def __init__(self, window=10, best_k=5):
+
+         
         self.samples = deque(maxlen=window)
         self.best_k = best_k
 
+   
     def add(self, sample):
         self.samples.append(sample)
 
@@ -81,7 +86,7 @@ class ClockSync:
         return mean_offset(best)
 
 
-#! test the clock
+#! self test of the clock
 
 if __name__ == "__main__":
     s = SyncSample(t1=1_000_000, t2=740_000, t3=745_000, t4=1_085_000)

@@ -15,6 +15,11 @@ from protocol import (ACTION_CONFIRM, EXECUTE_AT, FLAG_LATE, JOIN, JOIN_ACK,
 
 
 #! writing in log the packets sent and received, and the sync samples
+
+"""Opens the file for writing (newline="" prevents blank lines on Windows),
+ creates a CSV writer, writes the column names,
+ remembers the path, and creates a lock."""
+
 class CsvLog:
     def __init__(self, path, header):
         self.file = open(path, "w", newline="")
@@ -23,7 +28,7 @@ class CsvLog:
         self.path = path
         self.lock = threading.Lock()   # execute threads write too
 
-    def row(self, *values):
+    def row(self, *values): #* *values accepts any number of arguments as a tuple
         with self.lock:
             self.writer.writerow(values)
             self.file.flush()
@@ -76,12 +81,21 @@ class Client:
     def clock(self):
         return now_us() + self.fake_offset_us #(fake now for testing)
 
-    #sending and receiving
+    #*sending and receiving
+    """msg.pack() turns the Message into bytes, and sendto(bytes, address) sends one UDP datagram.
+       Then logs a "SEND" row: local time, 
+       direction, message name,
+       seq, client id, destination ip:port, empty detail."""
+
+    
     def send(self, msg):
         self.sock.sendto(msg.pack(), self.server)
 
         self.packet_log.row(self.clock(), "SEND", MSG_NAMES[msg.msg_type], msg.seq,
                             msg.client_id, f"{self.server[0]}:{self.server[1]}", "")
+
+
+    """Waits for one valid packet or gives up at deadline (a time.monotonic() value)"""
 
     def recv(self, deadline): #! waits for one valid packet from the server 
                               #! or givesup  at the deadline
@@ -136,8 +150,10 @@ class Client:
 
         return None
 
-    # sync is now continuous: send_sync_req() sends a request,
-    # handle_sync_resp() finishes the exchange when the answer arrives
+    
+    #* sync is now continuous: send_sync_req() sends a request,
+    #* handle_sync_resp() finishes the exchange when the answer arrives
+
     def send_sync_req(self):
         if self.pending is not None:      # the previous request was never answered
             self.sync_lost += 1
@@ -147,7 +163,7 @@ class Client:
         self.pending = (self.seq, t1)
         self.send(Message(SYNC_REQ, seq=self.seq, client_id=self.client_id, timestamp_us=t1))
 
-    def handle_sync_resp(self, msg, t4):
+    def handle_sync_resp(self, msg, t4): #* handles the SYNC_RESP when it arrives, computes the sample, and adds it to the rolling average
         if self.pending is None:
             return
         seq, t1 = self.pending
@@ -163,7 +179,7 @@ class Client:
         print(f"sync {self.round}: RTT {ms(sample.rtt_us)}, offset {ms(sample.offset_us)}")
 
 
-    #EXECUTE_AT: convert the master clock target time to local clock, then wait for it in its own thread
+    #!EXECUTE_AT: convert the master clock target time to local clock, then wait for it in its own thread
     def handle_execute_at(self, msg, t_recv):
 
         if msg.seq in self.seen_exec:
@@ -181,7 +197,7 @@ class Client:
         self.workers.append(t)
         t.start()
 
-    # runs in its own thread so waiting never blocks the receiving
+    # !runs in its own thread so waiting never blocks the receiving
     def execute(self, msg, t_recv, offset):
         local_target = cs.server_to_local(msg.target_us, offset)
         remaining_ms = (local_target - t_recv) / 1000
@@ -192,7 +208,7 @@ class Client:
                             self.client_id, "", detail)
  
         if remaining_ms <= 0:
-            # deadline already passed: drop it, log the miss, tell the server
+            #* deadline already passed: drop it, log the miss, tell the server
             self.misses += 1
             self.packet_log.row(t_recv, "INFO", "DEADLINE_MISS", msg.seq,
                                 self.client_id, "", detail)
@@ -204,7 +220,7 @@ class Client:
                               status=STATUS_DEADLINE_MISS, offset_us=offset))
             return
  
-        # wait until our offset-adjusted clock reaches the target (sleep, then spin)
+        #* wait until our offset-adjusted clock reaches the target (sleep, then spin)
         while True:
             gap_us = local_target - self.clock()
             if gap_us <= 0:
@@ -222,7 +238,7 @@ class Client:
                           timestamp_us=t_exec, status=STATUS_OK, offset_us=offset))
         print(f"  EXECUTE_AT seq {msg.seq}: executed {(t_exec - local_target) / 1000:+.3f} ms from target")
 
-    # main loop: send a SYNC_REQ now and then, handle whatever arrives
+    #* main loop: send a SYNC_REQ now and then, handle whatever arrives
     def run(self, listen):
         a = self.args
         sent = 0
@@ -254,10 +270,11 @@ class Client:
 
 
 def ms(us):
-    return f"{us / 1000:.3f} ms"
+    return f"{us / 1000:.3f} ms" #*  ms(us)
+                                 #*   Formats µs as "12.345 ms".
 
 
-def main():
+def main():#* parse the command line, create a Client, join the server, run the sync loop, and print a summary
 
 
     ap = argparse.ArgumentParser(description="milestone 2")
@@ -316,6 +333,10 @@ def main():
     finally:
         c.close()
 
+
+#*   Runs main() only when executed directly, 
+#*   and uses its return value as the process exit code (0 = OK, 1 = failure),
+#*   which is useful for your test scripts.
 
 if __name__ == "__main__":
     raise SystemExit(main())
