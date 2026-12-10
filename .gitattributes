@@ -1,0 +1,4 @@
+# Keep Linux scripts with LF line endings, even when committed from Windows.
+# (CRLF breaks them in WSL/Linux: "bad interpreter: /usr/bin/env bash^M")
+*.sh text eol=lf
+*.py text eol=lf
