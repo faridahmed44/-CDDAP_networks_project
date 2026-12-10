@@ -1,4 +1,3 @@
-#This is the file that connects your netem files with the Python program
 #!/usr/bin/env bash
 # Usage: ./run_experiments.sh [repeats] [commands] [base_seed]
 # Run as a normal user, NOT with sudo (sudo is used only for tc and tcpdump).
@@ -112,3 +111,6 @@ done
 #prints a message telling you that the script has finished
 echo
 echo "All runs finished. Data is in results/ (pcaps in $PCAP_DIR) and logs/"
+
+
+#This is the file that connects your netem files with the Python program

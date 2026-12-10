@@ -1,3 +1,3 @@
-qdisc netem 800d: root refcnt 2 limit 1000 loss gemodel p 0.53% r 10% 1-h 100% 1-k 0% seed 103
- Sent 44112 bytes 682 pkt (dropped 45, overlimits 0 requeues 0) 
+qdisc netem 801c: root refcnt 2 limit 1000 loss gemodel p 0.53% r 10% 1-h 100% 1-k 0% seed 103
+ Sent 44105 bytes 682 pkt (dropped 45, overlimits 0 requeues 0) 
  backlog 0b 0p requeues 0
