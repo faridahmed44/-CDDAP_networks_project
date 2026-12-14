@@ -99,6 +99,18 @@ for sc in "${SCENARIOS[@]}"; do
 
     stop_capture
 
+    # Find the exact result folder created by this experiment
+    run_dir=$(find results -maxdepth 1 -type d -name "*_${label}" \
+        -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
+
+    if [ -n "$run_dir" ]; then
+        cp "$pcap" "$run_dir/capture.pcap"
+        cp "$PCAP_DIR/${label}.tcstats.txt" "$run_dir/tcstats.txt" 2>/dev/null || true
+        echo "Complete experiment evidence saved in: $run_dir"
+    else
+        echo "WARNING: Could not find result folder for $label"
+    fi
+
     #displays the experiment's exit code
     echo "[$label] run_baseline exit code: $rc (0 = PASS, 1 = FAIL)"
     echo "[$label] pcap: $pcap ($(stat -c %s "$pcap" 2>/dev/null || echo 0) bytes)"

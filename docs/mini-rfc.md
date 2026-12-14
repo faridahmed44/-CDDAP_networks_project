@@ -1,11 +1,18 @@
 # CDDAP Mini-RFC
-## Clock Distribution and Distributed Action Protocol
+## Coordinated Deadline-Driven Action Protocol 
 
 **Protocol Version:** 1  
 **Transport Protocol:** UDP  
 **Time Unit:** Microseconds (µs)  
 **Byte Order:** Big-endian  
 **Project:** CSE361 Computer Networks – Fall 2026
+**Team:**
+| ID | Name | Role | Files |
+|---|---|---|---|
+| 24P0200 | Jana Karara | Protocol architect and documentation | protocol.py, proposal, Mini-RFC, README.txt, docs/ |
+| 24P0232 | Laila Tarek | UDP server, server logging | server.py, logger.py |
+| 24P0296 | Farida Ahmed | Client and clock-sync | client.py, clock_sync.py |
+| 24P0125 | Natalie David | Experiments and analysis | run_experiments.sh, run_baseline.py, netem scripts, pcaps, analyze.py |
 
 ---
 
@@ -471,61 +478,129 @@ After the scheduled commands have been processed and the experiment is completed
 
 ---
 
+
 # 5. Reliability and Performance Features
 
 ## 5.1 Clock Offset Estimation
 
-CDDAP estimates the difference between client and server clocks using the four-timestamp synchronization method.
+CDDAP estimates the difference between the client clock and the server clock using the four-timestamp synchronization method described in Section 3.8.
 
-The calculated offset is used to convert server timestamps into client timestamps.
+Each synchronization exchange produces:
+- An RTT measurement.
+- A clock offset estimate.
 
-The implementation initially selects the lowest-RTT sample from five startup synchronization rounds.
+To reduce the effect of network delay and jitter, the client uses a rolling-average clock offset estimation mechanism.
 
-This helps reduce the effect of network queuing delays because lower-RTT samples are generally less affected by variable network delay.
+The current implementation:
+1. Stores the most recent 10 synchronization samples.
+2. Sorts the samples according to their RTT.
+3. Selects the 5 samples with the lowest RTT.
+4. Calculates the average offset of these selected samples.
+5. Uses the resulting offset to convert server execution timestamps into the client's local clock domain.
 
-## 5.2 Repeated EXECUTE_AT Messages
+The rolling window automatically removes the oldest sample when a new sample is added after the window reaches its maximum size.
 
-UDP does not guarantee packet delivery. Therefore, CDDAP supports sending repeated copies of EXECUTE_AT.
+This approach gives more weight to synchronization samples that experienced lower network delay.
 
-All copies of the same scheduled command use the same sequence number.
+## 5.2 Periodic Clock Synchronization
 
-Clients use the sequence number to identify duplicates and prevent multiple executions of the same action.
+Clients perform multiple synchronization exchanges to maintain an updated clock offset.
 
-The repeat mechanism is intended to improve command delivery under packet loss.
+The current configuration uses:
+- 5 initial synchronization rounds.
+- 200 ms between the initial synchronization requests.
+- 1 second between subsequent synchronization requests.
+- A rolling window of 10 synchronization samples.
 
-The current experiment configuration uses one copy by default. The exact retry count and retransmission interval should be documented if additional repetitions are enabled.
+The client continues synchronization while waiting for scheduled commands.
 
-## 5.3 Duplicate Detection
+This allows the offset estimate to be updated as network conditions change, rather than relying only on the initial synchronization exchanges.
 
-Clients identify repeated commands using their sequence numbers.
+## 5.3 Repeated EXECUTE_AT Messages
 
-When a command with an already-processed sequence number is received, the client should ignore it rather than executing the action again.
+UDP does not guarantee packet delivery. CDDAP therefore supports sending multiple copies of the same EXECUTE_AT command to improve the probability of delivery.
 
-This prevents duplicate execution when the server sends repeated packets.
+The server supports a configurable number of copies using the `--repeats` argument.
 
-## 5.4 Deadline Handling
+All copies of the same scheduled command:
+- Use the same sequence number.
+- Contain the same target execution timestamp.
+- Carry the same action.
+- Use an increasing repeat_idx value.
+- Set FLAG_REPEAT on copies after the first transmission.
+
+The default configuration sends one copy. When multiple copies are enabled, the default interval between transmissions is 5 ms.
+
+This mechanism is intended to reduce the effect of packet loss without causing the action to execute more than once.
+
+## 5.4 Duplicate Detection
+
+Clients maintain a collection of sequence numbers for EXECUTE_AT commands that have already been handled.
+
+When a client receives a command whose sequence number is already in this collection, it ignores the packet.
+
+This prevents repeated copies of the same command from creating multiple scheduled execution threads or executing the same action more than once.
+
+## 5.5 Deadline Handling
 
 CDDAP uses future execution timestamps to allow clients to prepare before an action is executed.
 
-If a command arrives after its target timestamp, the client drops it and records a deadline miss.
+When an EXECUTE_AT packet arrives, the client converts the server target timestamp into its local clock domain using the current estimated offset.
 
-This prevents clients from executing outdated commands and introducing additional execution divergence.
+If the converted target time has already passed when the packet is received:
+1. The client drops the command.
+2. Increments its deadline-miss counter.
+3. Records the event in its packet and execution logs.
+4. Sends ACTION_CONFIRM with STATUS_DEADLINE_MISS and FLAG_LATE.
 
-## 5.5 Performance Limitations
+If the command arrives before its deadline, the client schedules the action in a separate thread.
 
-The initial implementation uses only the lowest-RTT sample from five startup synchronization rounds.
+The client waits until the converted target time is reached. It sleeps while the remaining time is relatively large and uses a short busy-wait near the target to improve execution precision.
 
-Under variable network delay, this approach may not provide sufficiently accurate clock estimates.
+After execution, it sends ACTION_CONFIRM containing the actual local execution timestamp and the clock offset used.
 
-The planned improvement for Member C's Milestone 2 is to introduce:
+## 5.6 Confirmation Reliability and Missing Responses
 
-- Rolling-average clock offset estimation that favours low-RTT samples.
-- Periodic clock synchronization.
-- Improved deadline buffering and execution precision.
+The server collects ACTION_CONFIRM messages for each scheduled command.
 
-These improvements are intended to reduce divergence under jitter and other changing network conditions.
+It waits until all expected clients respond or the configured confirmation grace period expires.
+
+The default confirmation grace period is 300 ms after the scheduled target time.
+
+If a client does not send a confirmation within this period, the server:
+- Records the client as missing for that command.
+- Logs a confirmation timeout.
+- Continues processing subsequent commands.
+
+This allows the experiment to continue even when a client fails to respond.
+
+## 5.7 Adaptive Lead Time
+
+The server also supports an optional adaptive lead-time mechanism.
+
+When enabled using `--adaptive`:
+- The lead time increases by 25% when a command has a deadline miss or missing confirmation.
+- The lead time decreases by 10 ms when all clients respond successfully.
+- The lead time is restricted to the range of 300–1000 ms.
+
+This mechanism helps the server adjust the time available for command delivery according to observed execution results.
+
+It is optional and is not enabled in the default experiment configuration.
+
+## 5.8 Performance Limitations
+
+Although CDDAP uses rolling-average clock synchronization and repeated command transmission, some limitations remain.
+
+- UDP does not guarantee that every command or confirmation will arrive.
+- Repeated transmissions improve delivery probability but cannot guarantee delivery.
+- Clock offset estimates can still be affected by asymmetric network delays.
+- High jitter can increase RTT variation and reduce the accuracy of individual synchronization samples.
+- Missing confirmations may prevent the server from calculating execution divergence for a command.
+
+These limitations are evaluated through the baseline, symmetric-delay, high-jitter, and bursty-loss experiments described in Section 6.
 
 ---
+
 
 # 6. Experimental Evaluation Plan
 
@@ -537,7 +612,7 @@ Experiments are performed using the following environment:
 |---|---|
 | Operating System | Ubuntu on WSL2 |
 | Host System | Windows |
-| Python Version | Python 3.14.4 |
+| Python Version | Python 3.14.x (confirm exact version before submission) |
 | Transport | UDP |
 | Network Interface | Loopback (lo) |
 | Server | One server process |
@@ -570,7 +645,7 @@ The experiment uses the following server configuration:
 
 ## 6.2 Network Test Scenarios
 
-Four network scenarios are evaluated.
+Four network scenarios are evaluated using Linux traffic control (tc) and the netem network emulator.
 
 ### Scenario 1: Baseline
 
@@ -580,17 +655,17 @@ No network impairment is applied.
 # No netem configuration
 ```
 
-Acceptance criterion: All clients should execute actions within ±5 ms of each other.
+Acceptance criterion: All clients should execute actions within 5 ms of each other.
 
 ### Scenario 2: Symmetric Delay
 
-A 50 ms network delay is introduced.
+A fixed 50 ms network delay is introduced.
 
 ```bash
 tc qdisc add dev lo root netem delay 50ms seed "$SEED"
 ```
 
-Acceptance criterion: Execution divergence should remain within ±15 ms.
+Acceptance criterion: Execution divergence should remain within 15 ms.
 
 ### Scenario 3: High Jitter
 
@@ -600,34 +675,34 @@ A 40 ms delay with 20 ms variation is introduced.
 tc qdisc add dev lo root netem delay 40ms 20ms seed "$SEED"
 ```
 
-Acceptance criterion: Execution divergence should remain within ±25 ms.
+Acceptance criterion: Execution divergence should remain within 25 ms.
 
 ### Scenario 4: Bursty Packet Loss
 
-The original project specification suggests:
+The original project specification suggests a packet-loss scenario using:
 
-```bash
+```text
 loss 5% burst 10%
 ```
 
-However, the installed tc netem implementation does not support the burst keyword in that syntax.
-
-Therefore, the experiment uses the Gilbert-Elliott loss model:
+The experiment script instead uses the Gilbert-Elliott loss model supported by the installed tc netem implementation:
 
 ```bash
 tc qdisc add dev lo root netem loss gemodel 0.53% 10% seed "$SEED"
 ```
 
-This provides a reproducible burst-loss model with an expected average packet-loss rate close to 5%.
+This configures a reproducible burst-loss experiment using the parameters specified in netem_apply.sh.
 
-Acceptance criterion: Clients must identify and drop EXECUTE_AT packets that arrive after their execution deadlines.
+Acceptance criterion: Clients must identify and drop EXECUTE_AT packets that arrive after their execution deadlines. Missing confirmations must also be recorded by the server.
+
+The loss scenario does not use a numeric execution-divergence acceptance limit in analyze.py. Its results are reported using deadline misses and missing confirmations.
 
 ### Removing Network Emulation
 
 Before applying a scenario and after completing an experiment, existing network emulation rules are removed using:
 
 ```bash
-tc qdisc del dev "$DEV" root 2>/dev/null || true
+tc qdisc del dev lo root 2>/dev/null || true
 ```
 
 The active configuration can be checked using:
@@ -640,24 +715,28 @@ tc qdisc show dev lo
 
 Each scenario follows the same procedure:
 
-1. Apply the selected network impairment using netem.
-2. Start packet capture using tcpdump.
-3. Run run_baseline.py with the server and four clients.
-4. Execute 50 scheduled commands.
-5. Stop packet capture.
-6. Save network queue statistics.
-7. Remove the network impairment rule.
-8. Store the experiment output.
+1. Remove any previously configured network impairment.
+2. Apply the selected network condition using netem.
+3. Start packet capture using tcpdump on the loopback interface and UDP port 12000.
+4. Run run_baseline.py to start one server and four clients.
+5. Execute 50 scheduled commands.
+6. Stop packet capture after the experiment finishes.
+7. Save network emulation statistics using tc -s qdisc show.
+8. Remove the network impairment rule.
+9. Store the experiment output, client logs, and raw measurement CSVs.
 
-Packet capture command:
+The packet capture is started using:
 
 ```bash
-sudo tcpdump -i lo -w <file>.pcap udp port 12000
+sudo tcpdump -i lo -U -n -Z "$(id -un)" \
+-w <file>.pcap "udp port 12000"
 ```
+
+The -U option writes packets to the capture file immediately, while -Z ensures that the output file is owned by the current user.
 
 ## 6.4 Repetitions and Reproducibility
 
-Each scenario is repeated five times.
+Each scenario is repeated five times, with 50 commands per run.
 
 The base seed is 100, and the seed formula is:
 
@@ -671,11 +750,21 @@ The seeds used are:
 
 The same seed sequence is used across all four scenarios to support reproducibility.
 
-Each run produces:
+The experiment script uses the following scenario order:
 
-- Client logs.
-- Experiment results.
-- One packet capture.
+1. Baseline
+2. Delay 50 ms
+3. High Jitter
+4. Bursty Loss
+
+A total of 20 experiment runs are performed, producing 1,000 scheduled command measurements across the four scenarios.
+
+Each run produces:
+- Server execution measurements in commands.csv.
+- Client standard-output logs.
+- Client synchronization measurements.
+- Client packet and execution measurements.
+- One PCAP capture.
 - Network emulation statistics.
 
 ## 6.5 Output Organization
@@ -685,15 +774,26 @@ The experiment outputs are organized as follows:
 ```text
 results/
     <timestamp>_<scenario>_seed<N>_run<R>/
+        commands.csv
+
     pcaps/
         <scenario>_seed<N>_run<R>.pcap
+        <scenario>_seed<N>_run<R>.pcap.log
         <scenario>_seed<N>_run<R>.tcstats.txt
+
+    summary.csv
 
 logs/
     <scenario>_seed<N>_run<R>/
+        client_1_stdout.txt
+        client_1_sync.csv
+        client_1_packets.csv
+        ...
 ```
 
-Each scenario produces five packet captures, exceeding the project requirement of at least two packet captures per scenario.
+Five PCAP files are collected for each scenario, exceeding the project requirement of at least two packet captures per scenario.
+
+The analyze.py script processes the raw CSV files and generates results/summary.csv.
 
 ## 6.6 Metrics
 
@@ -701,189 +801,241 @@ The following metrics are collected:
 
 | Metric | Description | Source |
 |---|---|---|
-| execution_divergence_ms | Difference between the latest and earliest client execution times for each command. | Execution logs and analyze.py |
-| calculated_clock_offset | Clock offset estimated by each client. | client_N_sync.csv |
-| deadline_miss_count | Number of commands dropped because their deadlines were missed. | commands.csv |
-| rtt_variance | Variance of RTT measurements during synchronization. | client_N_sync.csv |
+| Reported execution divergence | Difference between the latest and earliest client execution timestamps after applying the clients' reported clock offsets. | commands.csv |
+| True execution divergence | Difference between the latest and earliest reconstructed actual client execution times. | client_N_packets.csv and analyze.py |
+| Calculated clock offset | Clock offset estimated during synchronization. | client_N_sync.csv |
+| Deadline misses | Number of commands dropped because their deadlines were missed. | commands.csv |
+| Missing confirmations | Number of expected client confirmations not received by the server. | commands.csv |
+| RTT variance | Variance of the recorded round-trip time measurements. | client_N_sync.csv |
+| Clock offset estimation error | Difference between the selected synchronization sample's offset and the expected offset based on the injected clock value. | client_N_sync.csv and analyze.py |
 
-Two divergence measurements are available:
+Two execution-divergence measurements are available:
 
-1. **Server-computed divergence:** Uses the clock offsets reported by clients to convert execution timestamps into server time.
-2. **True divergence:** Uses the known injected clock offsets to reconstruct the actual execution times.
+1. **Reported divergence:** Calculated by the server using the clock offsets reported by the clients.
+2. **True divergence:** Reconstructed using the known artificial clock offsets injected into each client.
 
-True divergence is used for the acceptance checks because all processes run on the same machine and share the same underlying system clock. It provides a more reliable measurement of the actual difference between client execution times.
+True divergence is calculated by removing each client's artificial clock offset from its recorded local execution timestamp, then calculating the difference between the latest and earliest execution times.
+
+Since all processes run on the same machine, they share the underlying system clock. This allows the experiment to reconstruct actual execution times and evaluate synchronization independently of the clients' estimated clock offsets.
+
+The analysis script also reports missing confirmations separately because a command with fewer than two execution confirmations cannot produce a meaningful divergence measurement.
 
 ## 6.7 Experiment Results
 
-The following results were obtained on 7 December 2026, using five runs of 50 commands per scenario.
+The following results were obtained from the five experiment runs per scenario, using 50 commands per run. The results were generated from results/summary.csv on 10 December 2026.
 
-| Scenario | Minimum (ms) | Median (ms) | Maximum (ms) | Acceptance Limit | Result |
+| Scenario | True Divergence Minimum (ms) | Median (ms) | Maximum (ms) | Acceptance Limit | Result |
 |---|---:|---:|---:|---:|---|
-| Baseline | 0.02 | 0.08 | 0.93 | 5 ms | PASS |
-| Delay 50 ms | 0.05 | 0.14 | 0.57 | 15 ms | PASS |
-| High Jitter | 8.2 | 14.4 | 26.4 | 25 ms | FAIL |
-| Bursty Loss | 0.02 | 0.37 | 0.75 | Late-packet handling | INFO |
+| Baseline | 0.114 | 0.664 | 1.792 | 5 ms | PASS |
+| Delay 50 ms | 0.179 | 0.544 | 1.753 | 15 ms | PASS |
+| High Jitter | 1.112 | 6.426 | 15.869 | 25 ms | PASS |
+| Bursty Loss | 0.021 | 0.559 | 1.154 | No numeric limit | INFO |
 
 ### Baseline Results
 
-The baseline scenario achieved a maximum true execution divergence of 0.93 ms.
+The baseline scenario achieved a maximum true execution divergence of 1.792 ms.
 
-This is within the required ±5 ms tolerance, showing that the clients can execute scheduled actions with very small differences under normal local network conditions.
+This is within the 5 ms acceptance limit, showing that the clients can execute scheduled actions with small differences under normal local network conditions.
+
+All 250 scheduled commands across the five runs had valid divergence measurements, with no recorded deadline misses or missing confirmations.
 
 ### Symmetric Delay Results
 
-The 50 ms delay scenario achieved a maximum divergence of 0.57 ms.
+The 50 ms delay scenario achieved a maximum true execution divergence of 1.753 ms.
 
-This is within the ±15 ms tolerance.
+This is within the 15 ms acceptance limit.
 
 The results indicate that the synchronization mechanism can compensate for the introduced network delay under this test configuration.
 
+All 250 scheduled commands had valid divergence measurements, with no recorded deadline misses or missing confirmations.
+
 ### High Jitter Results
 
-The high-jitter scenario achieved a maximum divergence of 26.4 ms, exceeding the ±25 ms acceptance limit.
+The high-jitter scenario achieved a maximum true execution divergence of 15.869 ms.
 
-The current implementation uses only the lowest-RTT sample from five startup synchronization rounds.
+This is within the 25 ms acceptance limit.
 
-Variable network delay can make this estimate insufficiently accurate.
+The results indicate that the current clock synchronization mechanism maintained execution divergence within the required tolerance under the tested jitter conditions.
 
-Rolling-average synchronization and periodic synchronization are planned improvements for Member C's Milestone 2.
-
-The jitter experiment should be repeated after these improvements are integrated.
+All 250 scheduled commands had valid divergence measurements, with no recorded deadline misses or missing confirmations.
 
 ### Bursty Loss Results
 
-The five loss-scenario runs recorded:
+The five loss-scenario runs produced the following results:
 
-- Total packets sent: 3,465.
-- Total packets dropped by netem: 173.
-- Observed packet-loss rate: approximately 4.99%.
-- Application deadline misses: 0.
+- Total scheduled commands: 250.
+- Total missing client confirmations: 106.
+- Commands without a valid divergence measurement: 24.
+- Recorded deadline misses: 0.
+- Maximum true divergence among commands with sufficient execution measurements: 1.154 ms.
 
-The packet-drop statistics confirm that packet loss was actually introduced during testing.
+Although the network emulator introduced packet loss, the experiment recorded missing confirmations from clients.
 
-No deadline misses were recorded in the tested runs, indicating that the observed packet loss did not cause missed execution deadlines in these experiments.
+No application-level deadline misses were recorded. Therefore, these results demonstrate that the server records missing confirmations, but they do not demonstrate successful late-packet detection.
 
-This result does not establish that every late-packet case is handled correctly; that behavior should also be verified with a test that deliberately delivers a command after its deadline.
+The loss scenario requires further testing to evaluate the effect of repeated EXECUTE_AT transmissions and to verify deadline handling under packet loss.
+
+The loss results are therefore reported as informational rather than as a numerical PASS or FAIL.
 
 ---
+
 
 # 7. Example Use Case Walkthrough
 
 ## 7.1 Scenario
 
-The following example is taken from a real baseline experiment:
+This section demonstrates how CDDAP synchronizes a client whose local clock differs from the server clock and allows it to execute a scheduled action at the requested time.
 
-**Run:** 20261102_154414_baseline  
+The example is taken from an actual baseline experiment:
+
+**Run:** `baseline_seed201_run1`  
 **Client:** Client 1  
 **Injected clock offset:** +2300 ms  
-**Command:** First scheduled command
+**Command:** First scheduled command (sequence number 1)
 
-The purpose of this example is to demonstrate how synchronization allows a client with an inaccurate local clock to execute an action at the server's requested time.
+The client clock is artificially shifted 2300 ms ahead of the server clock. CDDAP uses clock synchronization to estimate this difference and convert the server's scheduled execution timestamp into the client's local clock domain.
 
-## 7.2 Clock Synchronization Trace
+## 7.2 Clock Synchronization Evidence
 
-The client performs a synchronization exchange with the server.
+The client performs repeated synchronization exchanges with the server using `SYNC_REQ` and `SYNC_RESP` messages. Each exchange records four timestamps:
 
-The four timestamps from synchronization round 1 are:
+- \(t_1\): Client sends the synchronization request.
+- \(t_2\): Server receives the request.
+- \(t_3\): Server sends the synchronization response.
+- \(t_4\): Client receives the response.
 
-| Step | Event | Clock | Timestamp (µs) |
-|---|---|---|---:|
-| t1 | Client sends SYNC_REQ | Client | 1793627057365292 |
-| t2 | Server receives request | Server | 1793627055065375 |
-| t3 | Server sends SYNC_RESP | Server | 1793627055065437 |
-| t4 | Client receives response | Client | 1793627057365504 |
-
-This synchronization round has an RTT of 150 µs.
-
-**RTT calculation:**
+The client calculates the round-trip time and clock offset using:
 
 \[
 RTT=(t_4-t_1)-(t_3-t_2)
 \]
 
 \[
-RTT=212-62=150\ \mu s
-\]
-
-**Offset calculation:**
-
-\[
 Offset=\frac{(t_2-t_1)+(t_3-t_4)}{2}
 \]
 
-\[
-Offset=\frac{-2299917-2300067}{2}
-\]
+For synchronization round 1, the recorded timestamps were:
+
+| Timestamp | Value (µs) |
+|---|---:|
+| \(t_1\) | 1797248122250270 |
+| \(t_2\) | 1797248119951165 |
+| \(t_3\) | 1797248119951549 |
+| \(t_4\) | 1797248122251617 |
+
+The calculated RTT was **963 µs**, and the calculated clock offset was **−2,299,587 µs**. The negative offset indicates that the client's clock was approximately 2.3 seconds ahead of the server's clock.
+
+Rather than relying on a single sample, the implementation maintains a rolling window and calculates a filtered offset using the five lowest-RTT samples. After synchronization round 5, the recorded filtered offset was **−2,296,717 µs**.
+
+The client uses the offset to convert between its local clock and server time:
 
 \[
-Offset=-2299992\ \mu s
+ServerTime=ClientTime+Offset
 \]
 
-The injected fake offset was +2300000 µs.
-
-Therefore, the synchronization estimation error was only 8 µs.
-
-The negative offset indicates that the client clock is ahead of the server clock.
+The synchronization CSV provides evidence of the measured timestamps, RTT values, individual offset estimates, and filtered offsets over repeated synchronization rounds.
 
 ## 7.3 Scheduled Command Trace
 
-After synchronization, the server sends the first EXECUTE_AT command.
+After synchronization, the server sends the first `EXECUTE_AT` command with sequence number 1.
 
-The target execution timestamp is:
-
-\[
-Target=1793627057607083\ \mu s
-\]
-
-The client converts the server timestamp into its local clock domain.
-
-Using:
+The target execution timestamp recorded by the server was:
 
 \[
-ClientTime=ServerTime-Offset
+Target_{server}=1797248122539052\ \mu s
 \]
 
-The converted target is:
+The client converts this server timestamp into its local clock domain using:
 
 \[
-1793627057607083-(-2299992)
+ClientTarget=ServerTime-Offset
+\]
+
+For this command, the client execution log records an offset of **−2,299,339 µs**.
+
+Therefore:
+
+\[
+ClientTarget=1797248122539052-(-2299339)
 \]
 
 \[
-=1793627059907075\ \mu s
+ClientTarget=1797248124838391\ \mu s
 \]
 
-The client waits until the converted target time and executes the action.
+The execution log records:
 
-| Event | Clock | Value (µs) |
+| Event | Clock | Timestamp (µs) |
 |---|---|---:|
-| Server sends EXECUTE_AT | Server | Target: 1793627057607083 |
-| Client converts target | Client | 1793627059907075 |
-| Client executes action | Client | 1793627059907075 |
-| Server converts reported execution time | Server | 1793627057607083 |
+| Server scheduled target | Server | 1797248122539052 |
+| Client converted target | Client | 1797248124838391 |
+| Client actual execution | Client | 1797248124838392 |
 
-The client reports its actual execution timestamp using ACTION_CONFIRM.
+The execution error is:
 
-The server adds the client's estimated offset to the reported execution timestamp.
+\[
+Error=ActualExecution-TargetExecution
+\]
 
-The resulting server-time timestamp matches the scheduled target.
+\[
+Error=1797248124838392-1797248124838391
+\]
 
-This demonstrates how CDDAP compensates for differences between client and server clocks to coordinate scheduled actions.
+\[
+Error=1\ \mu s
+\]
+
+The client therefore executed the action only **1 µs after its calculated target time**.
+
+To compare the client's execution timestamp with the server's record, the client timestamp is converted back to server time:
+
+\[
+ServerExecution=ClientExecution+Offset
+\]
+
+\[
+=1797248124838392-2299339
+\]
+
+\[
+=1797248122539053\ \mu s
+\]
+
+This matches the server's recorded execution timestamp for Client 1 in `commands.csv`.
+
+After execution, the client sends `ACTION_CONFIRM` to report its execution timestamp and the clock offset used.
+
+This example demonstrates how CDDAP compensates for an artificial clock difference and schedules an action close to the requested execution time.
 
 ## 7.4 Packet Capture Evidence
 
-Packet captures are collected using tcpdump and can be inspected using Wireshark or tshark.
+Packet captures are collected using `tcpdump` and decoded using the `pcap_excerpt.py` utility.
 
-The captures provide evidence of:
+The packet capture for `baseline_seed201_run1` is stored at:
 
-- Client registration.
-- SYNC_REQ and SYNC_RESP exchanges.
-- EXECUTE_AT broadcasts.
-- ACTION_CONFIRM responses.
-- Repeated commands, where enabled.
-- Packet drops under network impairment.
+`results/pcaps/baseline_seed201_run1.pcap`
 
-A packet capture excerpt from a jitter or loss experiment should be included in the appendix to demonstrate the actual communication behavior.
+The following excerpt shows Client 1's first synchronization exchange and its first scheduled command. The `t (ms)` column represents elapsed time since the beginning of packet capture, while the timestamps inside packet details are protocol timestamps in microseconds.
+
+| Capture time (ms) | Direction | Message | Sequence | Details |
+|---:|---|---|---:|---|
+| 0.000 | Client → Server | SYNC_REQ | 1 | \(t_1=1797248122250270\) |
+| 1.267 | Server → Client | SYNC_RESP | 1 | \(t_1\) echoed; \(t_2=1797248119951165\), \(t_3=1797248119951549\) |
+| 2088.814 | Server → Client | EXECUTE_AT | 1 | Target = 1797248122539052 µs |
+| 2589.898 | Client → Server | ACTION_CONFIRM | 1 | Status = 0; execution = 1797248124838392 µs; offset = −2299339 µs |
+
+The packet capture confirms that the server sends the scheduled command with the same target timestamp recorded in `commands.csv`. The client subsequently sends an `ACTION_CONFIRM` containing the same execution timestamp and offset recorded in `client_1_exec.csv`.
+
+The execution timestamp can also be converted back into server time:
+
+\[
+1797248124838392-2299339
+=1797248122539053\ \mu s
+\]
+
+This agrees with the server's recorded execution timestamp of **1797248122539053 µs**.
+
+Together, the packet capture, synchronization log, client execution log, and server command log provide consistent evidence of the complete synchronization and scheduled execution process.
 
 ---
 
@@ -893,17 +1045,16 @@ The project is divided into four main areas to distribute the workload.
 
 | Member | Role | Main Responsibilities |
 |---|---|---|
-| Member A | Protocol Architect and Documentation | protocol.py, protocol constants, message formats, pack/unpack functions, proposal, Mini-RFC, README and documentation. |
-| Member B | Server Engineer | server.py, UDP server, client registry, SYNC_RESP handling, command broadcasting, ACTION_CONFIRM verification and logging. |
-| Member C | Client and Clock-Sync Engineer | client.py, clock_sync.py, synchronization mathematics, clock offset estimation, scheduled execution, deadline buffering and duplicate detection. |
-| Member D | Experiments and Analysis | run_baseline.py, run_experiments.sh, netem scripts, packet captures, experiment automation, analyze.py, result analysis and plots. |
+| Jana Haytham Karara | Protocol Architect and Documentation | protocol.py, protocol constants, message formats, pack/unpack functions, proposal, Mini-RFC, README and documentation. |
+| Laila Tarek | Server Engineer | server.py, UDP server, client registry, SYNC_RESP handling, command broadcasting, ACTION_CONFIRM verification and logging. |
+| Farida Ahmed | Client and Clock-Sync Engineer | client.py, clock_sync.py, synchronization mathematics, clock offset estimation, scheduled execution, deadline buffering and duplicate detection. |
+| Natalie David | Experiments and Analysis | run_baseline.py, run_experiments.sh, netem scripts, packet captures, experiment automation, analyze.py, result analysis and plots. |
 
 ---
 
 # 9. References
 
 1. CSE361 Computer Networks Major Task – Fall 2026, Project 3: CDDAP.
-2. CDDAP Team Plan.
-3. Linux tc-netem network emulation documentation.
-4. Python struct module documentation.
-5. Python socket module documentation.
+2. Linux tc-netem network emulation documentation.
+3. Python struct module documentation.
+4. Python socket module documentation.
