@@ -5,13 +5,8 @@
 # Results go to results/<timestamp>_<scenario>_seed<N>_run<R>/
 # Pcaps go to results/pcaps/<scenario>_seed<N>_run<R>.pcap (one per run,
 # so 5 repeats = 5 pcaps per scenario; the spec needs at least 2).
-#
-# DEPENDS ON C: the jitter limit (+/-25 ms) needs C's rolling-average offset.
-# DEPENDS ON B: the loss scenario needs B's EXECUTE_AT repeats.
-#   run_baseline.py does not pass --repeats to server.py yet.
-#   Until then, loss runs may FAIL. That is expected.
-# DEPENDS ON A (Task 7): A needs one pcap excerpt from results/pcaps/ for the
-#   RFC worked trace. Tell A which file to use.
+
+
 set -uo pipefail
 cd "$(dirname "$0")"
 
