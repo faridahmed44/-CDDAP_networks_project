@@ -37,10 +37,8 @@ Offset = ((t2 - t1) + (t3 - t4)) / 2        server time = client time + offset
   test_protocol.py      unit tests for protocol.py
   test_clock_sync.py    unit tests for clock_sync.py
   fake_server_test.py   fake server to test the client JOIN handling
-  fresh_clone_check.py  clones the repo to a temp folder and checks that it runs
-  docs/                 Proposal.md, mini-rfc.md, experiments_handoff.md
-  results/              server output, summary.csv, pcaps/ (created automatically)
-  logs/                 client output of each run (created automatically)
+  docs/                 Proposal.md, mini-rfc.md, Client and Server FSM.jfif
+  results/              per-run server + client logs, capture.pcap, summary.csv, pcaps/ (created automatically)
 
 ## 3. Requirements
 
@@ -149,19 +147,21 @@ experiments use tc netem on Linux.
         divergence_ms, misses, missing, within_tolerance, flag
   results/<time>_<scenario>_seed<N>_run<R>/packets.csv
         every server packet (TX/RX); EVT rows for TOLERANCE_EXCEEDED, CONFIRM_TIMEOUT
+  results/<time>_<scenario>_seed<N>_run<R>/capture.pcap
+        packet capture copy for that run
+  results/<time>_<scenario>_seed<N>_run<R>/client_N_packets.csv
+        client packets (SEND / RECV) and events (EXECUTE_AT_CONVERTED, EXECUTED, DEADLINE_MISS)
+  results/<time>_<scenario>_seed<N>_run<R>/client_N_sync.csv
+        t1..t4, RTT, offset and filtered offset of every sync round
+  results/<time>_<scenario>_seed<N>_run<R>/client_N_exec.csv
+        one row per EXECUTE_AT: target, offset used, execution time, error, status
+  results/<time>_<scenario>_seed<N>_run<R>/client_N_stdout.txt
+        console output of each client
   results/pcaps/<scenario>_seed<N>_run<R>.pcap
         one capture per run (5 per scenario); .tcstats.txt next to it holds
         the tc statistics (packets dropped by netem)
-  results/summary.csv
+  results/summary.csv, results/summary__repeat3.csv
         output of analyze.py
-  logs/<scenario>_seed<N>_run<R>/client_N_packets.csv
-        client packets (SEND / RECV) and events (EXECUTE_AT_CONVERTED, EXECUTED, DEADLINE_MISS)
-  logs/<scenario>_seed<N>_run<R>/client_N_sync.csv
-        t1..t4, RTT, offset and filtered offset of every sync round
-  logs/<scenario>_seed<N>_run<R>/client_N_exec.csv
-        one row per EXECUTE_AT: target, offset used, execution time, error, status
-  logs/<scenario>_seed<N>_run<R>/client_N_stdout.txt
-        console output of each client
 
 Print a readable pcap excerpt (needs tshark):
 
@@ -192,21 +192,25 @@ Original mechanisms: lowest-RTT rolling offset filter, redundant EXECUTE_AT
 ## 12. Status and results
 
 Milestone 1: done.
-Milestone 2: done (netem scripts, 20 runs, pcaps, analyze.py, RFC sections 1 to 7).
-Milestone 3 (planned): plots, final RFC, report, slides, final video.
+Milestone 2: done (netem scripts, 20 main runs + 5 repeat-3 loss runs, pcaps, analyze.py, RFC sections 1 to 8 including NTP/PTP justification).
+Milestone 3 (planned): plots, final RFC polish, report, slides, final video.
 
-True execution divergence, 5 runs x 50 commands per scenario:
+True execution divergence, 5 runs x 50 commands per scenario (seeds 301-305 for --repeats 1; seeds 101-105 for --repeats 3):
 
-  Scenario     Min (ms)   Median (ms)   Max (ms)   Limit    Result
-  ----------   --------   -----------   --------   ------   ------
-  Baseline       0.114        0.664        1.792    5 ms     PASS
-  Delay 50 ms    0.179        0.544        1.753    15 ms    PASS
-  High jitter    1.112        6.426       15.869    25 ms    PASS
-  Bursty loss    0.021        0.559        1.154    none     INFO
+  Scenario                   Min (ms)   Median (ms)   Max (ms)   Missing   Limit    Result
+  ------------------------   --------   -----------   --------   -------   ------   -------------------------------
+  Baseline                     0.035        0.546       19.682         0    5 ms    FAIL (1 outlier; 249/250 <= 5ms)
+  Delay 50 ms                  0.122        0.793        1.874         0   15 ms    PASS
+  High jitter                  0.603        7.175       17.404         0   25 ms    PASS
+  Bursty loss (--repeats 1)    0.027        0.426        2.997        78    none    INFO
+  Bursty loss (--repeats 3)    0.021        0.803        2.459        72    none    INFO
 
-Known limitation: in the loss scenario there were 106 missing confirmations
-and 0 deadline misses, so late-packet detection is not yet demonstrated.
-Needs more testing with SRV_REPEATS.
+Notes:
+- Baseline had 249/250 commands well within 5 ms (median 0.546 ms), with one OS/WSL2
+  scheduling stall in baseline_seed303_run3 (seq=11, 19.682 ms).
+- Increasing --repeats from 1 to 3 in the loss scenario reduced missing confirmations
+  from 78 to 72 with zero duplicate executions; 0 deadline misses occurred under pure
+  loss without added delay.
 
 ## 13. Team
 

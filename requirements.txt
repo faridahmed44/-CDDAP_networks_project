@@ -1,0 +1,4 @@
+# CDDAP uses Python 3.8+ standard library only (no third-party pip packages required).
+#
+# Optional Linux / WSL2 system packages for netem experiments and PCAP inspection:
+#   sudo apt install iproute2 tcpdump tshark
