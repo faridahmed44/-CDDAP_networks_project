@@ -661,6 +661,16 @@ If a client does not send a confirmation within this period, the server:
 - Continues processing subsequent commands.
 
 This allows the experiment to continue even when a client fails to respond.
+For every command the server writes a `flag` value to `commands.csv`. The value is empty when all clients confirmed on time and the divergence is within the tolerance. Several flags are separated by `;`.
+
+| Value | Meaning |
+|---|---|
+| `TOLERANCE_EXCEEDED` | The divergence was larger than the allowed tolerance (`--tolerance-ms`) |
+| `DEADLINE_MISS:N` | N clients reported that the command arrived after its deadline |
+| `NO_CONFIRM:a,b` | Clients a and b sent no confirmation within the grace period (300 ms after the target by default, set with `--confirm-grace-ms`) |
+
+The server also writes `TOLERANCE_EXCEEDED` and `CONFIRM_TIMEOUT` events to `packets.csv`. At the end of a run it prints how many commands each client replied to.
+
 
 ## 5.7 Adaptive Lead Time
 
@@ -901,6 +911,22 @@ Five PCAP files are collected for each scenario, exceeding the project requireme
 
 The analyze.py script processes the raw CSV files and generates results/summary.csv.
 
+`commands.csv` has one row per command.
+
+| Column | Meaning |
+|---|---|
+| `command_id`, `seq` | Command number and its sequence number |
+| `lead_ms`, `target_us` | Lead time used, and the target time on the server clock |
+| `cN_exec_us` | Client N's execution time converted to the server clock |
+| `cN_err_ms` | Client N's execution time minus the target, in ms |
+| `divergence_ms` | Latest minus earliest execution among the clients that executed on time |
+| `misses` | Number of clients that reported a deadline miss |
+| `missing` | IDs of clients that never confirmed |
+| `within_tolerance` | 1 only if the divergence is within tolerance and there are no misses and no missing clients |
+| `flag` | Reason for a failure, as in Section 5.6 |
+
+A client that reported a deadline miss is counted in `misses` but not in the divergence.
+
 ## 6.6 Metrics
 
 The following metrics are collected:
@@ -938,12 +964,15 @@ The following results were computed directly from the committed 5-run × 50-comm
 | Bursty Loss (`--repeats 1`) | 301–305 | 250 (241) | 0.027 | 0.426 | 2.997 | 78 | No numeric limit | INFO |
 | Bursty Loss (`--repeats 3`) | 101–105 | 250 (245) | 0.021 | 0.803 | 2.459 | 72 | No numeric limit | INFO |
 
+
+
 ### Baseline Results
 
 Across the five baseline runs (250 commands, seeds 301–305), the median true execution divergence was **0.546 ms** and **249 of 250 commands** executed well within the 5 ms acceptance limit, with zero deadline misses and zero missing confirmations.
 
 However, a single command (`baseline_seed303_run3`, `seq=11`) experienced a host/WSL2 OS scheduling stall where Clients 1 and 4 woke up ~19.3–19.6 ms past their local target despite receiving `EXECUTE_AT` ~495–499 ms early. This produced a maximum true divergence of **19.682 ms** (reported divergence 19.637 ms, flagged `TOLERANCE_EXCEEDED`), causing the strict maximum-based acceptance rule in `results/summary.csv` to report **FAIL**.
 
+In one of the 250 baseline commands (seed 303, run 3, command 10) clients 1 and 4 executed about 19.5 ms late, while clients 2 and 3 were within 6 µs of the target. Both late clients received the command and confirmed it, so this was not packet loss. The most likely cause is that their threads were not scheduled for a short period after sleeping. The other 249 commands were within 5 ms.
 ### Symmetric Delay Results
 
 The 50 ms delay scenario achieved a maximum true execution divergence of **1.874 ms** (median 0.793 ms), well within the 15 ms acceptance limit (**PASS**).
@@ -969,6 +998,7 @@ A follow-up 5-run `--repeats 3` loss evaluation (`loss_repeat3`, seeds 101–105
 
 Because no application-level deadline misses (`STATUS_DEADLINE_MISS`) were triggered under pure packet loss without heavy delay, late-packet dropping is verified by unit/logic inspection and remains to be exercised under combined delay + loss in Milestone 3. The loss results are therefore reported as **INFO**.
 
+With 1 copy of each EXECUTE_AT, 78 of 1,000 expected confirmations were missing, and 17 commands had no usable divergence. With 3 copies, 72 were missing and 18 commands had none. This difference is within normal run-to-run variation, so repeat-send did not show a clear benefit under burst loss.
 ---
 
 
