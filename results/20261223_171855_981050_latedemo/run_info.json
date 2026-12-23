@@ -1,0 +1,20 @@
+{
+  "host": "127.0.0.1",
+  "port": 12000,
+  "clients": 4,
+  "commands": 4,
+  "lead_ms": 300,
+  "adaptive": false,
+  "repeats": 1,
+  "repeat_gap_ms": 5,
+  "tolerance_ms": 5.0,
+  "confirm_grace_ms": 1500,
+  "interval_ms": 200,
+  "settle_s": 3.0,
+  "label": "latedemo",
+  "out_root": "results",
+  "out_dir": "results\\20261223_171855_981050_latedemo",
+  "python": "3.14.3",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "started_utc": "2026-12-23T15:18:56Z"
+}

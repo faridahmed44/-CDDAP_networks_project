@@ -1,0 +1,20 @@
+{
+  "host": "0.0.0.0",
+  "port": 12000,
+  "clients": 4,
+  "commands": 10,
+  "lead_ms": 500,
+  "adaptive": false,
+  "repeats": 1,
+  "repeat_gap_ms": 5,
+  "tolerance_ms": 5.0,
+  "confirm_grace_ms": 300,
+  "interval_ms": 200,
+  "settle_s": 2.0,
+  "label": "baseline",
+  "out_root": "results",
+  "out_dir": "results\\20261223_173226_915657_baseline",
+  "python": "3.14.3",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "started_utc": "2026-12-23T15:32:27Z"
+}
