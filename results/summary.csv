@@ -1,5 +1,5 @@
 scenario,runs,commands,div_min,div_median,div_max,true_div_min,true_div_median,true_div_max,misses_total,missing_total,commands_without_divergence,rtt_var_median,offset_err_max_ms,rule
-baseline,5,250,0.0,0.001,0.802,0.017,0.8294999999999999,2.261,0,0,0,7.589387808536586,0.095,PASS (<= 5 ms)
-delay50,5,250,0.0,0.0,1.006,0.016,0.708,1.641,0,2,0,2.894510744186048,0.09,FAIL (2 missing confirms)
-jitter,5,250,0.0,0.001,1.077,1.279,7.6,17.896,0,0,0,258.5968973961416,4.983,PASS (<= 25 ms)
-loss,5,250,0.0,0.001,0.741,0.07,0.686,2.037,0,76,17,6.590942874358975,0.101,"INFO (missing confirms: 76, late drops: 0)"
+baseline,5,250,0.0,0.001,2.186,0.017,0.823,2.668,0,0,0,11.076255566463415,0.084,PASS (<= 5 ms)
+delay50,5,250,0.0,0.001,0.06,0.071,0.989,3.168,0,0,0,9.51822471594685,0.206,PASS (<= 15 ms)
+jitter,5,250,0.0,0.0,6.753,0.686,7.157500000000001,18.423,0,0,0,270.7858412890365,5.551,PASS (<= 25 ms)
+loss,5,250,0.0,0.001,1.456,0.324,1.11,2.81,0,54,12,10.864440483342385,0.097,"INFO (missing confirms: 54, late drops: 0)"
