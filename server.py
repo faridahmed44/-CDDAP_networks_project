@@ -1,4 +1,3 @@
-
 import argparse
 import csv
 import os
@@ -128,7 +127,8 @@ class Server:
                 self.dup_confirms += 1
             else:
                 # If the confirmation is valid and hasn't been reported yet, the server logs the client's result (STATUS_OK or STATUS_DEADLINE_MISS) and its normalized execution time into the tracking dictionary for that sequence number.
-                slot[m.client_id] = (m.status, exec_server_us)
+                # CHANGE (Milestone 3): also keep the offset the client reported
+                slot[m.client_id] = (m.status, exec_server_us, m.offset_us)
 
     # ---------- coordinator ----------
     def wait_for_clients(self):
@@ -185,7 +185,10 @@ class Server:
         fields = (["command_id", "seq", "lead_ms", "target_us"]
                   + [f"c{c}_exec_us" for c in client_ids]
                   + [f"c{c}_err_ms" for c in client_ids]
-                  + ["divergence_ms", "misses", "missing", "within_tolerance", "flag"])
+                  + ["divergence_ms", "misses", "missing", "within_tolerance", "flag"]
+                  # >>>>>> CHANGE (Milestone 3): each client's reported offset, at the end >>>>>>
+                  + [f"c{c}_offset_us" for c in client_ids])
+                  # <<<<<< CHANGE END <<<<<<
         f = open(os.path.join(self.out_dir, "commands.csv"), "w", newline="")
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
@@ -200,8 +203,10 @@ class Server:
             lead_ms = max(LEAD_MIN_MS, min(LEAD_MAX_MS, lead_ms))
             target, got = self.run_command(idx, seq, int(lead_ms), client_ids)
 
-            ok = {c: t for c, (st, t) in got.items() if st == P.STATUS_OK}
-            misses = sum(1 for st, _ in got.values()
+            # CHANGE (Milestone 3): confirms are now (status, time, offset) triples
+            ok = {c: t for c, (st, t, _off) in got.items() if st == P.STATUS_OK}
+            offs = {c: off for c, (_st, _t, off) in got.items()}
+            misses = sum(1 for st, _t, _off in got.values()
                          if st == P.STATUS_DEADLINE_MISS)
             missing = [c for c in client_ids if c not in got]
             div = (max(ok.values()) - min(ok.values())) / \
@@ -233,6 +238,7 @@ class Server:
             for c in client_ids:
                 row[f"c{c}_exec_us"] = ok.get(c, "")
                 row[f"c{c}_err_ms"] = f"{(ok[c] - target) / 1000:.3f}" if c in ok else ""
+                row[f"c{c}_offset_us"] = offs.get(c, "")   # CHANGE (Milestone 3)
             w.writerow(row)
             f.flush()
 
@@ -302,6 +308,19 @@ def main():
         )
 
     os.makedirs(out_dir, exist_ok=True)
+
+    # >>>>>> CHANGE (Milestone 3): record the exact settings and environment of this run >>>>>>
+    import json
+    import platform
+    import sys
+    info = dict(vars(args))
+    info.update(out_dir=out_dir, python=sys.version.split()[0],
+                platform=platform.platform(),
+                started_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    with open(os.path.join(out_dir, "run_info.json"), "w") as fh:
+        json.dump(info, fh, indent=2)
+    # <<<<<< CHANGE END <<<<<<
+
     srv = Server(args, out_dir)
     t = threading.Thread(target=srv.recv_loop, daemon=True)
     t.start()
