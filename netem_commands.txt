@@ -176,3 +176,10 @@ SOURCE OF TRUTH
 The commands above mirror the supplied netem_apply.sh, netem_remove.sh,
 and run_experiments.sh files. If those scripts change, update this document
 so that the command list remains consistent with the commands actually run.
+
+10. PLAIN RANDOM LOSS: lossrand (extra comparison, no burst)
+------------------------------------------------------------
+    sudo tc qdisc add dev lo root netem loss 5% seed <SEED>
+
+    SRV_REPEATS=1 ONLY=lossrand ./run_experiments.sh 5 50 300
+    SRV_REPEATS=3 ONLY=lossrand ./run_experiments.sh 5 50 300

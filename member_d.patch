@@ -1,0 +1,133 @@
+diff --git a/analyze.py b/analyze.py
+index fd3e304..34f94cd 100644
+--- a/analyze.py
++++ b/analyze.py
+@@ -104,6 +104,30 @@ def load_run(folder, logs_root):
+             run["true_divs"].append(
+                 (max(times.values()) - min(times.values())) / 1000)
+ 
++    # Cross-check / fallback: the same real time, rebuilt from commands.csv alone.
++    # DEPENDS ON Member B (server.py): c<N>_exec_us (server clock) and c<N>_offset_us.
++    # DEPENDS ON Member C (client.py): offset_us and timestamp_us sent in ACTION_CONFIRM.
++    # Only CONFIRMED executions are here, so under loss the client logs are more complete.
++    cmd_divs, gap = [], None
++    for r in rows:
++        times = {}
++        for key, value in r.items():
++            m = re.fullmatch(r"c(\d+)_offset_us", key)
++            if not m or not value or not r.get(f"c{m[1]}_exec_us"):
++                continue
++            cid = int(m[1])
++            times[cid] = (int(r[f"c{cid}_exec_us"]) - int(value)
++                          - FAKE_MS[(cid - 1) % len(FAKE_MS)] * 1000)
++            logged = real_exec.get(int(r["seq"]), {}).get(cid)
++            if logged is not None:
++                gap = max(gap or 0, abs(logged - times[cid]))
++        if len(times) >= 2:
++            cmd_divs.append((max(times.values()) - min(times.values())) / 1000)
++    if not real_exec:
++        run["true_divs"] = cmd_divs
++    if gap:
++        print(f"WARNING {folder}: client logs and commands.csv differ by up to {gap} us")
++
+     # calculates RTT variance
+     for path in sorted(glob.glob(os.path.join(log_dir, "client_*_sync.csv"))):
+         cid = int(re.search(r"client_(\d+)_sync", path).group(1))
+diff --git a/netem_apply.sh b/netem_apply.sh
+index adae1c0..068ad34 100755
+--- a/netem_apply.sh
++++ b/netem_apply.sh
+@@ -40,6 +40,8 @@ case "$SCENARIO" in
+   # spec says "loss 5% burst 10%"; tc has no "burst", so we use gemodel
+   # (about 5% average loss, mean burst length 10 packets). Note this in the RFC.
+   loss)     tc qdisc add dev "$DEV" root netem loss gemodel 0.53% 10% seed "$SEED" ;;
++  # plain random loss, no burst (asked for by Member B)
++  lossrand) tc qdisc add dev "$DEV" root netem loss 5% seed "$SEED" ;;
+   *) echo "unknown scenario: $SCENARIO" >&2; exit 1 ;;
+ esac
+ 
+diff --git a/netem_commands.txt b/netem_commands.txt
+index 4ad1bef..1aaa8af 100644
+--- a/netem_commands.txt
++++ b/netem_commands.txt
+@@ -176,3 +176,10 @@ SOURCE OF TRUTH
+ The commands above mirror the supplied netem_apply.sh, netem_remove.sh,
+ and run_experiments.sh files. If those scripts change, update this document
+ so that the command list remains consistent with the commands actually run.
++
++10. PLAIN RANDOM LOSS: lossrand (extra comparison, no burst)
++------------------------------------------------------------
++    sudo tc qdisc add dev lo root netem loss 5% seed <SEED>
++
++    SRV_REPEATS=1 ONLY=lossrand ./run_experiments.sh 5 50 300
++    SRV_REPEATS=3 ONLY=lossrand ./run_experiments.sh 5 50 300
+diff --git a/plots.py b/plots.py
+index 5123ee3..864368e 100644
+--- a/plots.py
++++ b/plots.py
+@@ -23,6 +23,13 @@ def sync_files(run):
+     return out
+ 
+ 
++def scenario_name(sc, runs):
++    """Random-loss runs share the 'loss' group, so name them by their folder."""
++    if sc == "loss" and any("lossrand" in r["log_dir"] for r in runs):
++        return "Random loss 5%"
++    return NAMES[sc]
++
++
+ def save(fig, out_dir, name):
+     path = os.path.join(out_dir, name)
+     fig.tight_layout()
+@@ -44,7 +51,7 @@ def divergence_vs_jitter(groups, out_dir):
+                 xs.append(statistics.median(stds))  # median: one bad client can't dominate
+                 ys.append(statistics.median(run["true_divs"]))
+         if xs:
+-            ax.scatter(xs, ys, s=60, label=NAMES[sc])
++            ax.scatter(xs, ys, s=60, label=scenario_name(sc, runs))
+     ax.set(xscale="log", xlabel="Measured jitter: RTT std dev (ms, log scale)",
+            ylabel="Median execution divergence per run (ms)",
+            title="Execution divergence vs network jitter")
+@@ -63,7 +70,7 @@ def divergence_per_scenario(groups, limits, out_dir):
+         if limits[sc] is not None:
+             ax.hlines(limits[sc], i - 0.35, i + 0.35, colors="red", linestyles="--")
+             ax.text(i, limits[sc], f"limit {limits[sc]:g} ms", ha="center", va="bottom")
+-    ax.set_xticks(range(1, len(scs) + 1), [NAMES[s] for s in scs])
++    ax.set_xticks(range(1, len(scs) + 1), [scenario_name(s, groups[s]) for s in scs])
+     ax.set_yscale("log")
+     ax.set(ylabel="Execution divergence (ms, log scale)",
+            title="Execution divergence per scenario")
+@@ -81,7 +88,7 @@ def misses_per_scenario(groups, out_dir):
+         bars = ax.bar([i + shift for i in range(len(scs))],
+                       [sum(r[key] for r in groups[s]) for s in scs], 0.4, label=label)
+         ax.bar_label(bars)
+-    ax.set_xticks(range(len(scs)), [NAMES[s] for s in scs])
++    ax.set_xticks(range(len(scs)), [scenario_name(s, groups[s]) for s in scs])
+     ax.set(ylabel="Total over all runs", title="Deadline misses and missing confirmations")
+     ax.legend()
+     save(fig, out_dir, "deadline_misses.png")
+@@ -91,7 +98,7 @@ def offset_over_time(groups, fake_ms, out_dir):
+     """Offset error of the filtered offset, first selected run of each scenario."""
+     fig, axes = plt.subplots(2, 2, figsize=(11, 7), sharex=True)
+     for ax, (sc, runs) in zip(axes.flat, groups.items()):
+-        ax.set_title(NAMES[sc])
++        ax.set_title(scenario_name(sc, runs))
+         ax.grid(alpha=0.3)
+         if not runs:
+             continue
+diff --git a/run_experiments.sh b/run_experiments.sh
+index 2695886..b6c96ef 100755
+--- a/run_experiments.sh
++++ b/run_experiments.sh
+@@ -25,8 +25,9 @@ mkdir -p "$PCAP_DIR"
+ #acceptance limits in ms (loss has no limit in the spec; we use 15)
+ # Access an associative array value using `"${TOL[$sc]}"`.
+ # For example, if `sc=delay50`, `"${TOL[$sc]}"` evaluates to `15`.
+-declare -A TOL=( [baseline]=5 [delay50]=15 [jitter]=25 [loss]=15 )
+-SCENARIOS=(baseline delay50 jitter loss )
++declare -A TOL=( [baseline]=5 [delay50]=15 [jitter]=25 [loss]=15 [lossrand]=15 )
++# default: the four required scenarios. Override with e.g. ONLY=lossrand
++SCENARIOS=(${ONLY:-baseline delay50 jitter loss})
+ 
+ TCPDUMP_PID=""
+ 

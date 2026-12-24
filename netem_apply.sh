@@ -40,6 +40,8 @@ case "$SCENARIO" in
   # spec says "loss 5% burst 10%"; tc has no "burst", so we use gemodel
   # (about 5% average loss, mean burst length 10 packets). Note this in the RFC.
   loss)     tc qdisc add dev "$DEV" root netem loss gemodel 0.53% 10% seed "$SEED" ;;
+  # plain random loss, no burst (asked for by Member B)
+  lossrand) tc qdisc add dev "$DEV" root netem loss 5% seed "$SEED" ;;
   *) echo "unknown scenario: $SCENARIO" >&2; exit 1 ;;
 esac
 

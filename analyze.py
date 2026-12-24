@@ -104,6 +104,30 @@ def load_run(folder, logs_root):
             run["true_divs"].append(
                 (max(times.values()) - min(times.values())) / 1000)
 
+    # Cross-check / fallback: the same real time, rebuilt from commands.csv alone.
+    # DEPENDS ON Member B (server.py): c<N>_exec_us (server clock) and c<N>_offset_us.
+    # DEPENDS ON Member C (client.py): offset_us and timestamp_us sent in ACTION_CONFIRM.
+    # Only CONFIRMED executions are here, so under loss the client logs are more complete.
+    cmd_divs, gap = [], None
+    for r in rows:
+        times = {}
+        for key, value in r.items():
+            m = re.fullmatch(r"c(\d+)_offset_us", key)
+            if not m or not value or not r.get(f"c{m[1]}_exec_us"):
+                continue
+            cid = int(m[1])
+            times[cid] = (int(r[f"c{cid}_exec_us"]) - int(value)
+                          - FAKE_MS[(cid - 1) % len(FAKE_MS)] * 1000)
+            logged = real_exec.get(int(r["seq"]), {}).get(cid)
+            if logged is not None:
+                gap = max(gap or 0, abs(logged - times[cid]))
+        if len(times) >= 2:
+            cmd_divs.append((max(times.values()) - min(times.values())) / 1000)
+    if not real_exec:
+        run["true_divs"] = cmd_divs
+    if gap:
+        print(f"WARNING {folder}: client logs and commands.csv differ by up to {gap} us")
+
     # calculates RTT variance
     for path in sorted(glob.glob(os.path.join(log_dir, "client_*_sync.csv"))):
         cid = int(re.search(r"client_(\d+)_sync", path).group(1))

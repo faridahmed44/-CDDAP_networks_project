@@ -1,0 +1,2 @@
+scenario,runs,commands,div_min,div_median,div_max,true_div_min,true_div_median,true_div_max,misses_total,missing_total,commands_without_divergence,rtt_var_median,offset_err_max_ms,rule
+loss,5,250,0.0,0.001,0.991,0.085,0.96,2.38,0,0,0,8.347584338484637,0.068,"INFO (missing confirms: 0, late drops: 0)"

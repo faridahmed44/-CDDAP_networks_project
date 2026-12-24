@@ -23,6 +23,13 @@ def sync_files(run):
     return out
 
 
+def scenario_name(sc, runs):
+    """Random-loss runs share the 'loss' group, so name them by their folder."""
+    if sc == "loss" and any("lossrand" in r["log_dir"] for r in runs):
+        return "Random loss 5%"
+    return NAMES[sc]
+
+
 def save(fig, out_dir, name):
     path = os.path.join(out_dir, name)
     fig.tight_layout()
@@ -44,7 +51,7 @@ def divergence_vs_jitter(groups, out_dir):
                 xs.append(statistics.median(stds))  # median: one bad client can't dominate
                 ys.append(statistics.median(run["true_divs"]))
         if xs:
-            ax.scatter(xs, ys, s=60, label=NAMES[sc])
+            ax.scatter(xs, ys, s=60, label=scenario_name(sc, runs))
     ax.set(xscale="log", xlabel="Measured jitter: RTT std dev (ms, log scale)",
            ylabel="Median execution divergence per run (ms)",
            title="Execution divergence vs network jitter")
@@ -63,7 +70,7 @@ def divergence_per_scenario(groups, limits, out_dir):
         if limits[sc] is not None:
             ax.hlines(limits[sc], i - 0.35, i + 0.35, colors="red", linestyles="--")
             ax.text(i, limits[sc], f"limit {limits[sc]:g} ms", ha="center", va="bottom")
-    ax.set_xticks(range(1, len(scs) + 1), [NAMES[s] for s in scs])
+    ax.set_xticks(range(1, len(scs) + 1), [scenario_name(s, groups[s]) for s in scs])
     ax.set_yscale("log")
     ax.set(ylabel="Execution divergence (ms, log scale)",
            title="Execution divergence per scenario")
@@ -81,7 +88,7 @@ def misses_per_scenario(groups, out_dir):
         bars = ax.bar([i + shift for i in range(len(scs))],
                       [sum(r[key] for r in groups[s]) for s in scs], 0.4, label=label)
         ax.bar_label(bars)
-    ax.set_xticks(range(len(scs)), [NAMES[s] for s in scs])
+    ax.set_xticks(range(len(scs)), [scenario_name(s, groups[s]) for s in scs])
     ax.set(ylabel="Total over all runs", title="Deadline misses and missing confirmations")
     ax.legend()
     save(fig, out_dir, "deadline_misses.png")
@@ -91,7 +98,7 @@ def offset_over_time(groups, fake_ms, out_dir):
     """Offset error of the filtered offset, first selected run of each scenario."""
     fig, axes = plt.subplots(2, 2, figsize=(11, 7), sharex=True)
     for ax, (sc, runs) in zip(axes.flat, groups.items()):
-        ax.set_title(NAMES[sc])
+        ax.set_title(scenario_name(sc, runs))
         ax.grid(alpha=0.3)
         if not runs:
             continue

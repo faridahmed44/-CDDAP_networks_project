@@ -25,8 +25,9 @@ mkdir -p "$PCAP_DIR"
 #acceptance limits in ms (loss has no limit in the spec; we use 15)
 # Access an associative array value using `"${TOL[$sc]}"`.
 # For example, if `sc=delay50`, `"${TOL[$sc]}"` evaluates to `15`.
-declare -A TOL=( [baseline]=5 [delay50]=15 [jitter]=25 [loss]=15 )
-SCENARIOS=(baseline delay50 jitter loss )
+declare -A TOL=( [baseline]=5 [delay50]=15 [jitter]=25 [loss]=15 [lossrand]=15 )
+# default: the four required scenarios. Override with e.g. ONLY=lossrand
+SCENARIOS=(${ONLY:-baseline delay50 jitter loss})
 
 TCPDUMP_PID=""
 
