@@ -94,8 +94,8 @@ python client.py --port 12000 --fake-offset-ms 300
 Runs 4 scenarios x 5 repeats x 50 commands. For each run it applies netem, starts tcpdump, runs `run_baseline.py`, stops tcpdump and removes netem.
 
 ```bash
-./run_experiments.sh                 # 5 repeats, 50 commands, base seed 100
-./run_experiments.sh 5 50 100        # [repeats] [commands] [base_seed]
+cd /mnt/c/Users/DELL/Documents/VScode/-CDDAP_networks_project
+./run_experiments.sh 5 50 300        # [repeats] [commands] [base_seed]
 ./run_experiments.sh 1 10            # quick test
 SRV_REPEATS=3 ./run_experiments.sh   # send each EXECUTE_AT 3 times (loss scenario)
 python3 analyze.py                   # prints the table, writes results/summary.csv
@@ -105,7 +105,7 @@ Run it as a normal user, not with sudo (it calls sudo itself). Full set takes ab
 
 ## 8. netem commands
 
-Interface: `lo`. Replace `$SEED` with 101..105.
+Interface: `lo`. Replace `$SEED` with 301..305.
 
 | Scenario | Script call | tc command |
 |---|---|---|
@@ -125,8 +125,8 @@ sudo tcpdump -i lo -U -n -w FILE.pcap udp port 12000
 Run one scenario by hand:
 
 ```bash
-sudo ./netem_apply.sh jitter 101
-python3 run_baseline.py --label jitter_seed101_run1 --tolerance-ms 25
+sudo ./netem_apply.sh jitter 301
+python3 run_baseline.py --label jitter_seed301_run1 --tolerance-ms 25
 sudo ./netem_remove.sh
 ```
 
