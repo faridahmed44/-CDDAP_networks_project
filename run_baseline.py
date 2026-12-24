@@ -35,6 +35,8 @@ ap.add_argument("--runs", type=int, default=1,
 ap.add_argument("--label", default="baseline")
 ap.add_argument("--repeats", type=int, default=1,
                 help="copies of each EXECUTE_AT (same seq), Member B's mechanism")
+ap.add_argument("--confirm-grace-ms", type=int, default=500,
+                help="confirmation grace period in ms passed to server.py")
 # read the arguments from the command line and store them in the args variable
 args = ap.parse_args()
 
@@ -65,7 +67,7 @@ def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, res
             sys.executable, args.server, "--port", str(args.port),
             "--clients", str(args.clients), "--commands", str(args.commands),
             "--lead-ms", str(args.lead_ms), "--repeats", str(
-                args.repeats), "--tolerance-ms", str(args.tolerance_ms),
+                args.repeats), "--tolerance-ms", str(args.tolerance_ms),"--confirm-grace-ms", str(args.confirm_grace_ms),
             "--label", label, "--out-dir", run_dir])
         # add the server to list procs
         procs.append(server)

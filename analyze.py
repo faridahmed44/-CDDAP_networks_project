@@ -85,6 +85,7 @@ def load_run(folder, logs_root):
     else:
         log_dir = os.path.join(logs_root, label_of(folder))
 
+    run["log_dir"] = log_dir  # used by plots.py
     # TRUE divergence. DEPENDS ON Member C: client_N_packets.csv must keep INFO/EXECUTED rows
     # (column local_time_us = raw local execution time incl. the fake offset).
     for path in sorted(glob.glob(os.path.join(log_dir, "client_*_packets.csv"))):
@@ -196,11 +197,16 @@ def main():
             # Every command must have at least two executing clients : no_div == 0
             # No client confirmations should be missing : missing == 0
             reasons = []
-            if not check: reasons.append("no data")
-            elif max(check) > limit: reasons.append(f"max {max(check):.1f} ms > {limit:g}")
-            if no_div: reasons.append(f"{no_div} cmds with <2 executions")
-            if missing: reasons.append(f"{missing} missing confirms")
+            if not check:
+                reasons.append("no data")
+            elif max(check) > limit:
+                reasons.append(f"max {max(check):.1f} ms > {limit:g}")
+            if no_div:
+                reasons.append(f"{no_div} cmds with <2 executions")
+            if missing:
+                reasons.append(f"{missing} missing confirms")
             ok = not reasons
+            all_ok = all_ok and ok
             verdict = f"{'PASS' if ok else 'FAIL'} ({'; '.join(reasons) or f'<= {limit:g} ms'})"
 
         print(f"{sc:9s} {len(runs):4d} {cmds:5d}  {fmt(mmm(divs)):30s} "
@@ -223,6 +229,14 @@ def main():
             w.writeheader()
             w.writerows(out_rows)
         print(f"\nsaved {out_path}")
+    try:
+        import plots
+    except ImportError as e:
+        print(f"plots skipped: {e}  (pip install matplotlib)")
+    else:
+        limits = {sc: limit for sc, _, limit in SCENARIOS}
+        plots.make_all(groups, limits, FAKE_MS, args.results)
+
     print("overall:", "PASS" if all_ok else "FAIL / incomplete")
     raise SystemExit(0 if all_ok else 1)
 
