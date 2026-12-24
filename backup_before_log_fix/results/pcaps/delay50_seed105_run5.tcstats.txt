@@ -1,0 +1,8 @@
+<<<<<<< HEAD:results/pcaps/jitter_seed101_run1.tcstats.txt
+qdisc netem 8015: root refcnt 2 limit 1000 delay 40ms  20ms seed 101
+ Sent 48948 bytes 756 pkt (dropped 0, overlimits 0 requeues 0) 
+=======
+qdisc netem 8014: root refcnt 2 limit 1000 delay 50ms seed 105
+ Sent 49228 bytes 760 pkt (dropped 0, overlimits 0 requeues 0) 
+>>>>>>> e3b4acbbe1644ee338eb1a4ce4a0bdf764988272:backup_before_log_fix/results/pcaps/delay50_seed105_run5.tcstats.txt
+ backlog 0b 0p requeues 0

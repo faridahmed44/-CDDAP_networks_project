@@ -1,0 +1,5 @@
+scenario,runs,commands,div_min,div_median,div_max,true_div_min,true_div_median,true_div_max,misses_total,missing_total,commands_without_divergence,rtt_var_median,offset_err_max_ms,rule
+baseline,5,250,0.0,0.001,19.637,,,,0,0,0,,,FAIL (<= 5 ms)
+delay50,5,250,0.0,0.001,0.883,,,,0,0,0,,,PASS (<= 15 ms)
+jitter,5,250,0.0,0.001,0.659,,,,0,0,0,,,PASS (<= 25 ms)
+loss,5,250,0.0,0.001,0.57,,,,0,72,18,,,"INFO (missing confirms: 72, late drops: 0)"

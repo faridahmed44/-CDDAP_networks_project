@@ -16,6 +16,7 @@ import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 # arguments used to control how i want the scenario to run, like how many clients, commands,......
 ap = argparse.ArgumentParser(description="CDDAP baseline scenario")
@@ -46,9 +47,15 @@ FAKE_MS = [2300, -1000, 0, 500, 1700]
 
 def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, results folder) or None
 
-    # create a folder to store the logs of this run logs/[label]
-    log_dir = os.path.join("logs", label)
+    # Create a unique folder for this experiment
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    run_dir = os.path.join("results", f"{timestamp}_{label}")
     # creates the directory if it does not exist, and does nothing if it already exists
+    os.makedirs(run_dir, exist_ok=False)
+
+    # All client and server logs will use this folder
+    log_dir = run_dir
+
     os.makedirs(log_dir, exist_ok=True)
     # procs: list of subprocesses (server and clients), files: stored opened clients log files
     procs, files = [], []
@@ -59,7 +66,7 @@ def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, res
             "--clients", str(args.clients), "--commands", str(args.commands),
             "--lead-ms", str(args.lead_ms), "--repeats", str(
                 args.repeats), "--tolerance-ms", str(args.tolerance_ms),
-            "--label", label])
+            "--label", label, "--out-dir", run_dir])
         # add the server to list procs
         procs.append(server)
         # server need time to start python,create UDP socket, bind to port, and listen for clients
@@ -90,12 +97,14 @@ def run_once(label):  # Run one baseline run. Returns (rows of commands.csv, res
         for f in files:  # closing all log files
             f.close()
 
-    folders = sorted(glob.glob(os.path.join("results", f"*_{label}")))
-    if not folders:
+    commands_file = os.path.join(run_dir, "commands.csv")
+
+    if not os.path.exists(commands_file):
+        print(f"ERROR: commands.csv was not created in {run_dir}")
         return None
-    # returns all rows of the commands.csv file and the last folder in the results directory for this run
-    with open(os.path.join(folders[-1], "commands.csv")) as f:
-        return list(csv.DictReader(f)), folders[-1]
+
+    with open(commands_file) as f:
+        return list(csv.DictReader(f)), run_dir
 
 
 # all_divs: list of all divergences from all runs, all_ok: boolean indicating if all runs passed the acceptance criterion

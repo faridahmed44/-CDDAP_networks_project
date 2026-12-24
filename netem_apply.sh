@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: sudo ./netem_apply.sh <baseline|delay50|jitter|loss> [seed]
-# Applies one netem scenario on the loopback interface.
-# DEPENDS ON A: these exact tc commands must be copied into RFC section 6.
+#netem is a Linux tool that lets you simulate bad network conditions
+# Applies one netem scenario on the loopback interface
+
+#these exact tc commands must be copied into RFC section 6
+
 set -euo pipefail
 DEV=lo
 

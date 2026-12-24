@@ -1,25 +1,11 @@
-"""CDDAP analysis (Member D): summary table + acceptance check per scenario.
+"""CDDAP analysis summary table + acceptance check per scenario.
 
     python analyze.py                    # reads results/ and logs/, prints the table
-    python analyze.py --results results --logs logs
 
 Reads, for every run folder results/<time>_<label>/:
-  commands.csv                 -> execution_divergence_ms, deadline_miss_count   (Member B's server)
-  logs/<label>/client_N_sync.csv -> calculated_clock_offset, rtt_variance        (Member C's client)
-  logs/<label>/client_N_packets.csv -> TRUE execution time (EXECUTED rows)        (Member C's client)
-
-Why "true" divergence: commands.csv divergence_ms is computed on the server with each
-client's own offset estimate, and the client waits using the same estimate, so the offset
-error cancels out. On one machine we know the real clock is shared, so the real divergence
-is max-min of (client local exec time - that client's fake offset).
-Writes results/summary.csv. Standard library only (plots come in Task 9).
-
-DEPENDENCIES ON OTHER PEOPLE / OTHER TASKS (check these):
-  * run_experiments.sh (my Task 3): the scenario name must appear in the run label
-    (folder name). Edit SCENARIOS below if your labels differ.
-  * Member B: commands.csv columns (divergence_ms, misses, missing). If B renames them, change here.
-  * Member C: client_N_sync.csv columns (rtt_us, offset_us). If C renames them, change here.
-  * Member D (me) / run_baseline.py: FAKE_MS must match run_baseline.py.
+  commands.csv                 -> execution_divergence_ms, deadline_miss_count   
+  logs/<label>/client_N_sync.csv -> calculated_clock_offset, rtt_variance       
+  logs/<label>/client_N_packets.csv -> TRUE execution time (EXECUTED rows)       
 """
 import argparse
 import csv
@@ -93,8 +79,13 @@ def load_run(folder, logs_root):
         run["misses"] += int(r["misses"] or 0)
         run["missing"] += len([x for x in r["missing"].split(";") if x])
 
-    log_dir = os.path.join(logs_root, label_of(folder))
+    # log_dir = os.path.join(logs_root, label_of(folder))
+    if glob.glob(os.path.join(folder, "client_*_sync.csv")):
+        log_dir = folder
+    else:
+        log_dir = os.path.join(logs_root, label_of(folder))
 
+    run["log_dir"] = log_dir  # used by plots.py
     # TRUE divergence. DEPENDS ON Member C: client_N_packets.csv must keep INFO/EXECUTED rows
     # (column local_time_us = raw local execution time incl. the fake offset).
     for path in sorted(glob.glob(os.path.join(log_dir, "client_*_packets.csv"))):
@@ -154,7 +145,7 @@ def main():
 
     groups = {sc: [] for sc, _, _ in SCENARIOS}
 
-    #searches for every commands.csv inside the results folder.
+    # searches for every commands.csv inside the results folder.
     # For every experiment:
     # 1. Identifies its scenario.
     # 2. Loads its CSV files using load_run().
@@ -174,14 +165,14 @@ def main():
             continue
         groups[sc].append(run)
 
-    #Keeps only the newest five runs per scenario
-    for sc in groups:                       
+    # Keeps only the newest five runs per scenario
+    for sc in groups:
         groups[sc] = groups[sc][-args.last:]
 
     out_rows, all_ok = [], True
     print(f"\n{'scenario':9s} {'runs':>4s} {'cmds':>5s}  {'reported div ms (min/med/max)':30s} "
           f"{'TRUE div ms (min/med/max)':30s} {'misses/run':12s} {'rtt var ms^2':26s} {'offset err ms':24s} rule")
-    
+
     for sc, _, limit in SCENARIOS:
         runs = groups[sc]
         if not runs:
@@ -201,13 +192,22 @@ def main():
         if limit is None:
             verdict = f"INFO (missing confirms: {missing}, late drops: {sum(miss)})"
         else:
-            #There must be divergence measurements : bool(check) is True
-            #The maximum divergence must be less than or equal to the limit : max(check) <= limit
-            #Every command must have at least two executing clients : no_div == 0
-            #No client confirmations should be missing : missing == 0
-            ok = bool(check) and max(check) <= limit and no_div == 0 and missing == 0
+            # There must be divergence measurements : bool(check) is True
+            # The maximum divergence must be less than or equal to the limit : max(check) <= limit
+            # Every command must have at least two executing clients : no_div == 0
+            # No client confirmations should be missing : missing == 0
+            reasons = []
+            if not check:
+                reasons.append("no data")
+            elif max(check) > limit:
+                reasons.append(f"max {max(check):.1f} ms > {limit:g}")
+            if no_div:
+                reasons.append(f"{no_div} cmds with <2 executions")
+            if missing:
+                reasons.append(f"{missing} missing confirms")
+            ok = not reasons
             all_ok = all_ok and ok
-            verdict = f"{'PASS' if ok else 'FAIL'} (<= {limit:g} ms)"
+            verdict = f"{'PASS' if ok else 'FAIL'} ({'; '.join(reasons) or f'<= {limit:g} ms'})"
 
         print(f"{sc:9s} {len(runs):4d} {cmds:5d}  {fmt(mmm(divs)):30s} "
               f"{fmt(mmm(tdivs)):30s} {fmt(mmm(miss), 0):12s} {fmt(mmm(rtt), 4):26s} {fmt(mmm(off)):24s} {verdict}")
@@ -229,6 +229,14 @@ def main():
             w.writeheader()
             w.writerows(out_rows)
         print(f"\nsaved {out_path}")
+    try:
+        import plots
+    except ImportError as e:
+        print(f"plots skipped: {e}  (pip install matplotlib)")
+    else:
+        limits = {sc: limit for sc, _, limit in SCENARIOS}
+        plots.make_all(groups, limits, FAKE_MS, args.results)
+
     print("overall:", "PASS" if all_ok else "FAIL / incomplete")
     raise SystemExit(0 if all_ok else 1)
 

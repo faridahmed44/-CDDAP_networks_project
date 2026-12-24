@@ -14,6 +14,10 @@ from protocol import (ACTION_CONFIRM, EXECUTE_AT, FLAG_LATE, JOIN, JOIN_ACK,
                       Message, ProtocolError, next_seq, now_us, unpack)
 
 
+SPIN_MARGIN_US = 50_000     # sleep until this long before the target, then busy-wait
+CONFIRM_COPIES = 3          # ACTION_CONFIRM is sent this many times (same seq)
+CONFIRM_GAP_S = 0.005
+
 #! writing in log the packets sent and received, and the sync samples
 
 """Opens the file for writing (newline="" prevents blank lines on Windows),
@@ -94,6 +98,14 @@ class Client:
         self.packet_log.row(self.clock(), "SEND", MSG_NAMES[msg.msg_type], msg.seq,
                             msg.client_id, f"{self.server[0]}:{self.server[1]}", "")
 
+
+    def send_confirm(self, **fields):
+        """Send the same ACTION_CONFIRM several times; the server keeps the first."""
+        msg = Message(ACTION_CONFIRM, client_id=self.client_id, **fields)
+        for copy in range(CONFIRM_COPIES):
+            if copy:
+                time.sleep(CONFIRM_GAP_S)
+            self.send(msg)
 
     """Waits for one valid packet or gives up at deadline (a time.monotonic() value)"""
 
@@ -215,27 +227,30 @@ class Client:
             self.exec_log.row(msg.seq, msg.target_us, offset, local_target,
                               t_recv, "", "", "MISS")
             print(f"  EXECUTE_AT seq {msg.seq}: DEADLINE MISS ({remaining_ms:.1f} ms), dropped")
-            self.send(Message(ACTION_CONFIRM, seq=msg.seq, client_id=self.client_id,
-                              flags=FLAG_LATE, timestamp_us=self.clock(),
-                              status=STATUS_DEADLINE_MISS, offset_us=offset))
+            self.send_confirm(seq=msg.seq, flags=FLAG_LATE, timestamp_us=self.clock(),
+                              status=STATUS_DEADLINE_MISS, offset_us=offset)
             return
  
-        #* wait until our offset-adjusted clock reaches the target (sleep, then spin)
-        while True:
-            gap_us = local_target - self.clock()
-            if gap_us <= 0:
-                break
-            if gap_us > 2000:
-                time.sleep((gap_us - 1500) / 1e6)
- 
+        # Sleep until shortly before the target, then spin, so that a late
+        # wake-up from sleep still happens before the target.
+        wake_target = local_target - SPIN_MARGIN_US
+        sleep_us = wake_target - self.clock()
+        overshoot_us = "none"       # stays "none" if there was no time to sleep
+        if sleep_us > 0:
+            time.sleep(sleep_us / 1e6)
+            overshoot_us = self.clock() - wake_target
+        while self.clock() < local_target:
+            pass
+
         t_exec = self.clock()   # the "action": record the raw local execution time
         self.executed += 1
         self.packet_log.row(t_exec, "INFO", "EXECUTED", msg.seq, self.client_id, "",
-                            f"target_local_us={local_target} error_us={t_exec - local_target}")
+                            f"target_local_us={local_target} error_us={t_exec - local_target} "
+                            f"sleep_overshoot_us={overshoot_us}")
         self.exec_log.row(msg.seq, msg.target_us, offset, local_target,
                           t_recv, t_exec, t_exec - local_target, "OK")
-        self.send(Message(ACTION_CONFIRM, seq=msg.seq, client_id=self.client_id,
-                          timestamp_us=t_exec, status=STATUS_OK, offset_us=offset))
+        self.send_confirm(seq=msg.seq, timestamp_us=t_exec, status=STATUS_OK,
+                          offset_us=offset)
         print(f"  EXECUTE_AT seq {msg.seq}: executed {(t_exec - local_target) / 1000:+.3f} ms from target")
 
     #* main loop: send a SYNC_REQ now and then, handle whatever arrives

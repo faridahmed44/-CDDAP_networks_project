@@ -1,0 +1,90 @@
+1. Prepare the scripts
+Run:
+-> chmod +x run_experiments.sh netem_apply.sh netem_remove.sh
+
+Remove any previously active network emulation:
+-> sudo ./netem_remove.sh
+
+You should see that no netem rule is active.
+
+2. Run all four experiments
+
+-> ./run_experiments.sh 5 50 300
+
+
+Full experiment sequence
+This is the main command you should demonstrate to your TA.
+
+What happens automatically:
+1. Baseline (LAN)
+   
+   No artificial network delay or loss. Acceptance tolerance: ±5 ms.
+   
+   Seeds 301–305 · 5 runs · 50 commands each
+2. Symmetric Delay
+   
+   Applies 50 ms network delay. Acceptance tolerance: ±15 ms.
+   
+   Seeds 301–305 · 5 runs · 50 commands each
+3. High Jitter
+   
+   Applies 40 ms delay with 20 ms variation. Acceptance tolerance: ±25 ms.
+   
+   Seeds 301–305 · 5 runs · 50 commands each
+4. Bursty Loss
+   
+   Applies the Gilbert-Elliott loss model. Checks late-packet handling.
+   
+   Seeds 301–305 · 5 runs · 50 commands each
+
+For every individual run, the script:
+1. Applies the selected network condition.
+2. Starts tcpdump to capture UDP traffic.
+3. Starts the server and four clients through run_baseline.py.
+4. Waits for the 50 commands to finish.
+5. Stops the packet capture.
+6. Associates the PCAP with the experiment folder.
+7. Removes the network condition before the next run.
+Important: Run this as a normal user, not with sudo. The script invokes sudo internally.
+
+Allow approximately 15–20 minutes according to the repository README. Don't close the terminal while it is running.
+
+3. Analyze the experiment results
+
+After the script finishes, run:
+-> python3 analyze.py
+
+This generates the summary table and saves:
+results/summary.csv
+
+The analysis reports minimum, median, and maximum execution divergence, alongside the acceptance results for each scenario.
+
+4. Verify that the evidence was saved
+Run:
+-> ls results/pcaps/
+
+
+You should find five PCAPs for each scenario, with seeds 301–305.
+
+Check the experiment folders:
+-> ls -td results/*_baseline_seed301_run1
+
+
+Then inspect one experiment:
+-> ls results/*_baseline_seed301_run1/
+
+
+You should find files such as:
+capture.pcap
+commands.csv
+packets.csv
+client_1_sync.csv
+client_1_exec.csv
+client_1_packets.csv
+client_2_sync.csv
+client_2_exec.csv
+...
+
+Finally, check that no network emulation remains active:
+
+-> sudo tc qdisc show dev lo

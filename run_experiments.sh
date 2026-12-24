@@ -5,13 +5,8 @@
 # Results go to results/<timestamp>_<scenario>_seed<N>_run<R>/
 # Pcaps go to results/pcaps/<scenario>_seed<N>_run<R>.pcap (one per run,
 # so 5 repeats = 5 pcaps per scenario; the spec needs at least 2).
-#
-# DEPENDS ON C: the jitter limit (+/-25 ms) needs C's rolling-average offset.
-# DEPENDS ON B: the loss scenario needs B's EXECUTE_AT repeats.
-#   run_baseline.py does not pass --repeats to server.py yet.
-#   Until then, loss runs may FAIL. That is expected.
-# DEPENDS ON A (Task 7): A needs one pcap excerpt from results/pcaps/ for the
-#   RFC worked trace. Tell A which file to use.
+
+
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -31,7 +26,7 @@ mkdir -p "$PCAP_DIR"
 # Access an associative array value using `"${TOL[$sc]}"`.
 # For example, if `sc=delay50`, `"${TOL[$sc]}"` evaluates to `15`.
 declare -A TOL=( [baseline]=5 [delay50]=15 [jitter]=25 [loss]=15 )
-SCENARIOS=(baseline delay50 jitter loss)
+SCENARIOS=(baseline delay50 jitter loss )
 
 TCPDUMP_PID=""
 
@@ -99,11 +94,29 @@ for sc in "${SCENARIOS[@]}"; do
 
     stop_capture
 
-    #displays the experiment's exit code
+    # Find the exact result folder created by this experiment
+    run_dir=$(find results -maxdepth 1 -type d -name "*_${label}" \
+        -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
+
+    if [ -n "$run_dir" ]; then
+        # Save network statistics BEFORE removing the network condition
+        sudo tc -s qdisc show dev lo > "$PCAP_DIR/${label}.tcstats.txt"
+
+        # Copy experiment evidence into the result folder
+        cp "$pcap" "$run_dir/capture.pcap"
+        cp "$PCAP_DIR/${label}.tcstats.txt" "$run_dir/tcstats.txt" 2>/dev/null || true
+
+        echo "Complete experiment evidence saved in: $run_dir"
+    else
+        echo "WARNING: Could not find result folder for $label"
+    fi
+
+    # Displays the experiment's exit code
     echo "[$label] run_baseline exit code: $rc (0 = PASS, 1 = FAIL)"
     echo "[$label] pcap: $pcap ($(stat -c %s "$pcap" 2>/dev/null || echo 0) bytes)"
-    #Removing the network condition
-    sudo tc -s qdisc show dev lo > "$PCAP_DIR/${label}.tcstats.txt"
+
+    # Remove the network condition
+    # sudo tc -s qdisc show dev lo > "$PCAP_DIR/${label}.tcstats.txt"
     sudo ./netem_remove.sh >/dev/null
   done
 done
