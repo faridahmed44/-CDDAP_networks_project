@@ -1,0 +1,8 @@
+# Core protocol, server, client, baseline runner, and CSV analysis use
+# Python 3.8+ standard library only.
+#
+# Plot generation (plots.py, called automatically by analyze.py) requires:
+matplotlib>=3.5
+
+# Optional Linux / WSL2 system packages for netem experiments and PCAP inspection:
+#   sudo apt install iproute2 tcpdump tshark
