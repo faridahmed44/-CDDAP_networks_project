@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Usage: ./run_experiments.sh [repeats] [commands] [base_seed]
+
+# the file that connects almost everything
+# run_baseline.py as running one experiment
+# run_experiments.sh as managing the entire experiment campaign
+
 # Run as a normal user, NOT with sudo (sudo is used only for tc and tcpdump).
 # For each scenario: apply netem -> start tcpdump -> run_baseline.py -> stop tcpdump -> remove netem.
 # Results go to results/<timestamp>_<scenario>_seed<N>_run<R>/
@@ -10,6 +15,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
+#script's input arguments
 #Default values
 REPEATS=${1:-5}
 COMMANDS=${2:-50}
@@ -18,11 +24,11 @@ BASE_SEED=${3:-100}
 # to avoid repeatedly writing `python3 run_baseline.py`.
 PY=python3
 
-PORT=12000                      #must match run_baseline.py --port (default 12000)
+PORT=12000 #must match run_baseline.py --port (default 12000)
 PCAP_DIR=results/pcaps
 mkdir -p "$PCAP_DIR"
 
-#acceptance limits in ms (loss has no limit in the spec; we use 15)
+#acceptance limits in ms (loss has no limit in the spec; so we use 15)
 # Access an associative array value using `"${TOL[$sc]}"`.
 # For example, if `sc=delay50`, `"${TOL[$sc]}"` evaluates to `15`.
 declare -A TOL=( [baseline]=5 [delay50]=15 [jitter]=25 [loss]=15 )
@@ -30,9 +36,14 @@ SCENARIOS=(baseline delay50 jitter loss )
 
 TCPDUMP_PID=""
 
-start_capture() {   # $1 = pcap file
-  # -U: write each packet immediately, so nothing is lost when we stop.
-  # -Z: file owner is you, not root (otherwise you cannot open it later).
+# Capturing packets with tcpdump
+start_capture() {  
+  # -i lo	Capture traffic on loopback.
+  # -U	Write packets immediately.
+  # -n	Don't resolve addresses into names.
+  # -Z	Change the capture process's user after initialization.
+  # -w	Save packets into a PCAP file.
+  # The filter: "udp port $PORT"
   sudo tcpdump -i lo -U -n -Z "$(id -un)" -w "$1" "udp port $PORT" \
       2> "$1.log" &
   TCPDUMP_PID=$!
@@ -45,10 +56,14 @@ start_capture() {   # $1 = pcap file
 }
 
 stop_capture() {
+  #if there is a tcpdump process ID stop it
   if [ -n "$TCPDUMP_PID" ]; then
-    sleep 1                                   # let the last packets arrive
+    sleep 1                                  #let the last packets arrive
+    #sends an interrupt signal (SIGINT) to the capture process
     sudo kill -INT "$TCPDUMP_PID" 2>/dev/null || true
+    #It prevents a failed kill command from causing the script to fail
     wait "$TCPDUMP_PID" 2>/dev/null || true
+    #Clear the variable because the capture has stopped
     TCPDUMP_PID=""
   fi
 }
@@ -64,15 +79,16 @@ trap cleanup EXIT
 
 sudo -v   #ask for the password once
 
+#Running all experiments
 for sc in "${SCENARIOS[@]}"; do
   for n in $(seq 1 "$REPEATS"); do
     
-     # Generate a distinct, reproducible seed per run inside the outer loop so every
+    # Generate a distinct, reproducible seed per run inside the outer loop so every
     # scenario receives the exact same sequence of seeds (keeping assignments consistent):
-    #   - Baseline : 101–105
-    #   - Delay50  : 101–105
-    #   - Jitter   : 101–105
-    #   - Loss     : 101–105
+    # - Baseline : 101–105
+    # - Delay50  : 101–105
+    # - Jitter   : 101–105
+    # - Loss     : 101–105
     seed=$((BASE_SEED + n))
 
     label="${sc}_seed${seed}_run${n}"
@@ -82,9 +98,11 @@ for sc in "${SCENARIOS[@]}"; do
 
     #Applying the network condition
     sudo ./netem_apply.sh "$sc" "$seed"
-
+    
+    # Capturing packets with tcpdump
     start_capture "$pcap"
 
+    # Running the actual experiment
     #example: --label "delay50_seed101_run1"
     #example: --commands 50
     #example: --tolerance-ms 25
@@ -92,17 +110,23 @@ for sc in "${SCENARIOS[@]}"; do
     --tolerance-ms "${TOL[$sc]}" --repeats "${SRV_REPEATS:-1}"
     rc=$?
 
+    #Python experiment finishes, stop tcpdump
     stop_capture
 
-    # Find the exact result folder created by this experiment
+    # Find the experiment folder ex: results/20261225_120000_delay50_seed101_run1/
     run_dir=$(find results -maxdepth 1 -type d -name "*_${label}" \
         -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
 
+    #Check whether the folder exists
     if [ -n "$run_dir" ]; then
         # Save network statistics BEFORE removing the network condition
+        #The file contains statistics about the network emulation, 
+        # such as packet and byte counts, and available drop/overlimit counters
+        #we want evidence that the network condition was actually applied and information about how traffic was handled
         sudo tc -s qdisc show dev lo > "$PCAP_DIR/${label}.tcstats.txt"
 
-        # Copy experiment evidence into the result folder
+        #Copy experiment evidence into the result folder
+        #each experiment folder contains its own evidence
         cp "$pcap" "$run_dir/capture.pcap"
         cp "$PCAP_DIR/${label}.tcstats.txt" "$run_dir/tcstats.txt" 2>/dev/null || true
 
@@ -111,7 +135,7 @@ for sc in "${SCENARIOS[@]}"; do
         echo "WARNING: Could not find result folder for $label"
     fi
 
-    # Displays the experiment's exit code
+    # Display the experiment's result
     echo "[$label] run_baseline exit code: $rc (0 = PASS, 1 = FAIL)"
     echo "[$label] pcap: $pcap ($(stat -c %s "$pcap" 2>/dev/null || echo 0) bytes)"
 
