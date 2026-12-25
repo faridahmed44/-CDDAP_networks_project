@@ -5,14 +5,14 @@
 **Transport Protocol:** UDP  
 **Time Unit:** Microseconds (µs)  
 **Byte Order:** Big-endian  
-**Project:** CSE361 Computer Networks – Fall 2026
+**Project:** CSE361 Computer Networks – Fall 2026 (Final Release — Milestone 3)
 **Team:**
 | ID | Name | Role | Files |
 |---|---|---|---|
-| 24P0200 | Jana Karara | Protocol architect and documentation | protocol.py, proposal, Mini-RFC, README.txt, docs/ |
+| 24P0200 | Jana Karara | Protocol architect and documentation | protocol.py, proposal, Mini-RFC, final report (design & limitations), README, docs/ |
 | 24P0232 | Laila Tarek | UDP server, server logging | server.py, logger.py |
 | 24P0296 | Farida Ahmed | Client and clock-sync | client.py, clock_sync.py |
-| 24P0125 | Natalie David | Experiments and analysis | run_experiments.sh, run_baseline.py, netem scripts, pcaps, analyze.py |
+| 24P0125 | Natalie David | Experiments and analysis | run_experiments.sh, run_baseline.py, netem scripts, pcaps, analyze.py, plots.py |
 
 ---
 
@@ -550,13 +550,13 @@ The client records a deadline miss and reports the result using ACTION_CONFIRM w
 
 ## 4.5 Execution Confirmation
 
-After executing an action, the client sends ACTION_CONFIRM containing:
+After executing an action (or detecting a deadline miss), the client sends `ACTION_CONFIRM` containing:
 
-- The actual execution timestamp.
-- The execution status.
+- The actual execution timestamp (or local detection time if late).
+- The execution status (`STATUS_OK` or `STATUS_DEADLINE_MISS`).
 - The clock offset used by the client.
 
-The server receives the confirmations and calculates execution divergence.
+To protect the return path against UDP packet loss, the client transmits **3 identical copies** of `ACTION_CONFIRM` (`CONFIRM_COPIES = 3`) spaced by `5 ms` (`CONFIRM_GAP_S = 0.005`) with the same `seq`. The server accepts the first confirmation received for each `(seq, client_id)` pair, counts any redundant copies in `dup_confirms` (and late/unknown replies in `stray_confirms`), and calculates execution divergence across the clients that executed on time.
 
 The server can then identify whether the clients executed the action within the required synchronization tolerance.
 
@@ -643,15 +643,19 @@ If the converted target time has already passed when the packet is received:
 
 If the command arrives before its deadline, the client schedules the action in a separate thread.
 
-The client waits until the converted target time is reached. It sleeps while the remaining time is relatively large and uses a short busy-wait near the target to improve execution precision.
+The client waits until the converted target time is reached using a two-stage sleep-then-spin strategy (`SPIN_MARGIN_US = 50_000` µs, i.e., `50 ms`):
+1. If more than `50 ms` remains, the thread sleeps until `local_target - 50 ms` and records any OS wake-up overshoot (`sleep_overshoot_us`).
+2. For the final `50 ms`, the thread busy-waits until `self.clock() >= local_target`.
 
-After execution, it sends ACTION_CONFIRM containing the actual local execution timestamp and the clock offset used.
+Using a `50 ms` spin margin (tuned in Milestone 3 from the original `1.5 ms` margin) absorbs host/WSL2 OS thread-scheduling wake-up stalls so they finish before the target deadline.
+
+After execution, the client transmits 3 copies of `ACTION_CONFIRM` (spaced by `5 ms`) containing the actual local execution timestamp and the clock offset used.
 
 ## 5.6 Confirmation Reliability and Missing Responses
 
-The server collects ACTION_CONFIRM messages for each scheduled command.
+The server collects `ACTION_CONFIRM` messages for each scheduled command. Because the client sends `CONFIRM_COPIES = 3` copies of each confirmation spaced by `5 ms`, the server keeps the first confirmation per `(seq, client_id)` and counts additional copies as duplicates (`dup_confirms`).
 
-It waits until all expected clients respond or the configured confirmation grace period expires.
+The server waits until all expected clients respond or the configured confirmation grace period expires.
 
 The default confirmation grace period is 300 ms after the scheduled target time.
 
@@ -707,10 +711,11 @@ These limitations are evaluated through the baseline, symmetric-delay, high-jitt
 | Offset window | 10 samples, best 5 by RTT | client (`--window`, `ClockSync`) | Lowest-RTT offset filter. |
 | Settle time | 2.0 s | server (`--settle-s`) | Let clients sync before the first command. |
 | Command lead time | 500 ms (clamped 300–1000 ms) | server (`--lead-ms`) | Time between sending EXECUTE_AT and the target. |
-| Repeat count / gap | 1 copy / 5 ms | server (`--repeats`, `--repeat-gap-ms`) | Redundant EXECUTE_AT copies. |
+| Repeat count / gap | 1 copy (3 in loss test) / 5 ms | server (`--repeats`, `--repeat-gap-ms`) | Redundant `EXECUTE_AT` copies on forward path. |
+| Confirm repeat copies / gap | 3 copies / 5 ms | client (`CONFIRM_COPIES`, `CONFIRM_GAP_S`) | Redundant `ACTION_CONFIRM` copies on return path; server keeps the first. |
 | Confirm grace period | 300 ms after target | server (`--confirm-grace-ms`) | Then the client is logged as missing (CONFIRM_TIMEOUT). |
 | Command interval | 200 ms | server (`--interval-ms`) | Gap between consecutive commands. |
-| Busy-wait window | last ~1.5 ms | client | Sleep until 1.5 ms before the target, then spin for precision. |
+| Busy-wait window | last 50 ms | client (`SPIN_MARGIN_US = 50_000`) | Sleep until 50 ms before target, then spin to absorb OS wake-up stalls. |
 | Sequence space | 16 bits, wraps 65535 → 0 | `protocol.next_seq()` | Duplicate detection key. |
 
 ---
@@ -726,14 +731,14 @@ Experiments are performed using the following environment:
 |---|---|
 | Operating System | Ubuntu on WSL2 |
 | Host System | Windows |
-| Python Version | Python 3.8 or newer (standard library only); experiments run with Python 3 on WSL2 Ubuntu, Windows runs checked with Python 3.12 |
+| Python Version | Python 3.8 or newer (standard library only for protocol/server/client; `matplotlib` for `plots.py`) |
 | Transport | UDP |
 | Network Interface | Loopback (lo) |
 | Server | One server process |
 | Clients | Four client processes |
 | Network Emulation | tc (iproute2) |
 | Packet Capture | tcpdump |
-| Packet Analysis | Wireshark / tshark |
+| Packet Analysis & Plotting | Wireshark / tshark, `analyze.py`, `plots.py` |
 
 The server and four clients run on the same machine using the loopback interface.
 
@@ -858,10 +863,10 @@ The default base seed in `run_experiments.sh` is 100, using the seed formula:
 Seed = BASE\_SEED + Run\_Number
 \]
 
-By default this produces seeds 101–105. In the committed repository data:
-- The full 5-run × 50-command suite across all four scenarios (`baseline`, `delay50`, `jitter`, `loss` with `--repeats 1`) was executed with `BASE_SEED=300` (seeds **301, 302, 303, 304, 305**).
-- The 3-repeat bursty-loss evaluation (`loss_repeat3`, `--repeats 3`) was executed with `BASE_SEED=100` (seeds **101, 102, 103, 104, 105**).
-- Quick 10-command smoke runs used `BASE_SEED=200` (seed **201**, including `baseline_seed201_run1` used in the Section 7 worked trace).
+By default this produces seeds 101–105. In the final Milestone 3 dataset committed in the repository:
+- The full 5-run × 50-command suite across all four scenarios (`results/`, `--repeats 1`) was executed with `BASE_SEED=300` (seeds **301, 302, 303, 304, 305**).
+- The final 3-repeat bursty-loss evaluation (`results_repeat3/`, `--repeats 3`) was also executed with `BASE_SEED=300` (seeds **301, 302, 303, 304, 305**), giving a direct apples-to-apples comparison on identical loss sequences.
+- Earlier smoke runs used `BASE_SEED=200` (including `baseline_seed201_run1` used in the Section 7 worked trace).
 
 Using the same seed sequence across all four scenarios keeps network emulation reproducible.
 
@@ -892,6 +897,7 @@ results/
         commands.csv
         packets.csv
         capture.pcap
+        tcstats.txt
         client_1_stdout.txt
         client_1_sync.csv
         client_1_packets.csv
@@ -903,13 +909,23 @@ results/
         <scenario>_seed<N>_run<R>.pcap.log
         <scenario>_seed<N>_run<R>.tcstats.txt
 
+    plots/
+        divergence_vs_jitter.png
+        divergence_per_scenario.png
+        deadline_misses.png
+        offset_over_time.png
+
     summary.csv
-    summary__repeat3.csv
+
+results_repeat3/
+    <timestamp>_loss_repeat3_seed<N>_run<R>/
+        ...
+    summary.csv
 ```
 
 Five PCAP files are collected for each scenario, exceeding the project requirement of at least two packet captures per scenario.
 
-The analyze.py script processes the raw CSV files and generates results/summary.csv.
+The `analyze.py` script processes the raw CSV files, writes `results/summary.csv`, and invokes `plots.py` to generate the four evaluation figures in `results/plots/`.
 
 `commands.csv` has one row per command.
 
@@ -954,51 +970,54 @@ The analysis script also reports missing confirmations separately because a comm
 
 ## 6.7 Experiment Results
 
-The following results were computed directly from the committed 5-run × 50-command experiment logs in `results/` (seeds 301–305 for the four main scenarios with `--repeats 1`, plus seeds 101–105 for the `--repeats 3` bursty-loss test):
+The following final Milestone 3 results were computed directly from the committed 5-run × 50-command experiment logs in `results/summary.csv` (`--repeats 1`, seeds 301–305) and `results_repeat3/summary.csv` (`--repeats 3`, seeds 301–305), using `SPIN_MARGIN_US = 50_000` and `CONFIRM_COPIES = 3`:
 
-| Scenario | Seeds | Commands (with div) | True Divergence Min (ms) | Median (ms) | Max (ms) | Missing Confirms | Acceptance Limit | Result |
-|---|---|---:|---:|---:|---:|---:|---:|---|
-| Baseline | 301–305 | 250 (250) | 0.035 | 0.546 | 19.682 | 0 | ≤ 5 ms | FAIL (1 outlier; 249/250 ≤ 5 ms) |
-| Delay 50 ms | 301–305 | 250 (250) | 0.122 | 0.793 | 1.874 | 0 | ≤ 15 ms | PASS |
-| High Jitter | 301–305 | 250 (250) | 0.603 | 7.175 | 17.404 | 0 | ≤ 25 ms | PASS |
-| Bursty Loss (`--repeats 1`) | 301–305 | 250 (241) | 0.027 | 0.426 | 2.997 | 78 | No numeric limit | INFO |
-| Bursty Loss (`--repeats 3`) | 101–105 | 250 (245) | 0.021 | 0.803 | 2.459 | 72 | No numeric limit | INFO |
+| Scenario | Seeds | Commands (true div) | True Divergence Min (ms) | Median (ms) | Max (ms) | Missing Confirms | Max Offset Err (ms) | Acceptance Limit | Result |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Baseline | 301–305 | 250 (250) | 0.017 | 0.823 | 2.668 | 0 | 0.084 | ≤ 5 ms | **PASS** |
+| Delay 50 ms | 301–305 | 250 (250) | 0.071 | 0.989 | 3.168 | 0 | 0.206 | ≤ 15 ms | **PASS** |
+| High Jitter | 301–305 | 250 (250) | 0.686 | 7.158 | 18.423 | 0 | 5.551 | ≤ 25 ms | **PASS** |
+| Bursty Loss (`--repeats 1`) | 301–305 | 250 (239) | 0.324 | 1.110 | 2.810 | 54 | 0.097 | No numeric limit | **INFO** |
+| Bursty Loss (`--repeats 3`) | 301–305 | 250 (248) | 0.041 | 0.974 | 2.501 | 18 | 0.158 | No numeric limit | **INFO** |
 
-
+Summary plots generated by `plots.py` are stored in `results/plots/`:
+- `divergence_per_scenario.png` — Boxplots of true execution divergence against acceptance limits.
+- `divergence_vs_jitter.png` — Median per-run execution divergence versus measured RTT standard deviation.
+- `deadline_misses.png` — Deadline misses versus missing confirmations per scenario.
+- `offset_over_time.png` — Filtered clock offset estimation error over time across all four clients.
 
 ### Baseline Results
 
-Across the five baseline runs (250 commands, seeds 301–305), the median true execution divergence was **0.546 ms** and **249 of 250 commands** executed well within the 5 ms acceptance limit, with zero deadline misses and zero missing confirmations.
+Across all five baseline runs (250 commands, seeds 301–305), the median true execution divergence was **0.823 ms** and the maximum was **2.668 ms** (well within the **5 ms** acceptance limit — **PASS**), with zero deadline misses, zero missing confirmations, and a maximum clock offset estimation error of **0.084 ms**.
 
-However, a single command (`baseline_seed303_run3`, `seq=11`) experienced a host/WSL2 OS scheduling stall where Clients 1 and 4 woke up ~19.3–19.6 ms past their local target despite receiving `EXECUTE_AT` ~495–499 ms early. This produced a maximum true divergence of **19.682 ms** (reported divergence 19.637 ms, flagged `TOLERANCE_EXCEEDED`), causing the strict maximum-based acceptance rule in `results/summary.csv` to report **FAIL**.
+*Milestone 3 tuning note:* In Milestone 2 (when clients slept until `1.5 ms` before the target), a single WSL2/OS scheduling wake-up stall caused a `19.682 ms` outlier (`baseline_seed303_run3`, `seq=11`). Expanding the pre-target busy-wait window to `50 ms` (`SPIN_MARGIN_US = 50_000`) absorbed OS sleep overshoots before the deadline and eliminated this outlier completely.
 
-In one of the 250 baseline commands (seed 303, run 3, command 10) clients 1 and 4 executed about 19.5 ms late, while clients 2 and 3 were within 6 µs of the target. Both late clients received the command and confirmed it, so this was not packet loss. The most likely cause is that their threads were not scheduled for a short period after sleeping. The other 249 commands were within 5 ms.
 ### Symmetric Delay Results
 
-The 50 ms delay scenario achieved a maximum true execution divergence of **1.874 ms** (median 0.793 ms), well within the 15 ms acceptance limit (**PASS**).
-
-All 250 scheduled commands had valid divergence measurements, with no recorded deadline misses or missing confirmations.
+The 50 ms symmetric delay scenario achieved a median true execution divergence of **0.989 ms** and a maximum of **3.168 ms**, well within the **15 ms** acceptance limit (**PASS**), with a maximum offset error of **0.206 ms**. All 250 scheduled commands completed with zero deadline misses and zero missing confirmations, demonstrating that symmetric network latency cancels out cleanly in the four-timestamp offset formula.
 
 ### High Jitter Results
 
-The high-jitter scenario achieved a maximum true execution divergence of **17.404 ms** (median 7.175 ms), within the 25 ms acceptance limit (**PASS**).
-
-This confirms that the lowest-RTT rolling-window filter (`ClockSync`) keeps execution divergence within tolerance even under 40 ms ± 20 ms jitter. All 250 scheduled commands had valid divergence measurements, with no deadline misses or missing confirmations.
+The high-jitter scenario (`delay 40ms 20ms`, median RTT variance **270.786 ms²**) achieved a median true execution divergence of **7.158 ms** and a maximum of **18.423 ms**, staying within the **25 ms** acceptance limit (**PASS**), with a maximum clock offset error of **5.551 ms** and zero missing confirmations. This confirms that the lowest-RTT rolling-window filter (`ClockSync`, best 5 of 10 samples) effectively suppresses transient queuing spikes.
 
 ### Bursty Loss Results
 
-The five `--repeats 1` loss runs (seeds 301–305) produced:
+Evaluating `--repeats 1` versus `--repeats 3` on the exact same Gilbert-Elliott loss seeds (301–305, with `CONFIRM_COPIES = 3`) produced:
 
-- Total scheduled commands: 250 (241 with ≥ 2 client executions for true divergence).
-- Total missing client confirmations: **78** (17 commands without a server-reported divergence in `summary.csv`).
-- Recorded deadline misses: **0**.
-- Maximum true divergence among commands with sufficient measurements: **2.997 ms** (median 0.426 ms).
+| Metric | `--repeats 1` (`results/`) | `--repeats 3` (`results_repeat3/`) | Improvement |
+|---|---:|---:|---:|
+| Scheduled commands | 250 | 250 | — |
+| Commands with valid true divergence (≥ 2 clients) | 239 | 248 | +9 commands |
+| Commands without server-reported divergence | 12 | 3 | −75.0% |
+| Total missing confirmations (out of 1,000) | 54 | 18 | −66.7% |
+| Duplicate executions | 0 | 0 | Exact deduplication |
+| True divergence median / max (ms) | 1.110 / 2.810 | 0.974 / 2.501 | Lower spread |
+| Recorded deadline misses (`STATUS_DEADLINE_MISS`) | 0 | 0 | — |
 
-A follow-up 5-run `--repeats 3` loss evaluation (`loss_repeat3`, seeds 101–105, sending 3 copies of each `EXECUTE_AT` with `FLAG_REPEAT` and the same `seq`) reduced missing confirmations from **78 to 72**, increased commands with valid true divergence from **241 to 245**, and kept maximum true divergence at **2.459 ms** with zero duplicate executions. Remaining missing confirmations occur when `ACTION_CONFIRM` packets are dropped on the return path or when a burst wipes out all three `EXECUTE_AT` copies.
+Sending 3 redundant copies of `EXECUTE_AT` (combined with 3 redundant copies of `ACTION_CONFIRM` on the return path) cut missing confirmations by **66.7%** (from 54 to 18) and reduced commands lacking usable server divergence by **75%** (from 12 to 3), while client-side `seen_exec` deduplication prevented any duplicate execution. Remaining missing confirmations occur only when a loss burst spans all 3 transmitted copies (~10 ms total span).
 
-Because no application-level deadline misses (`STATUS_DEADLINE_MISS`) were triggered under pure packet loss without heavy delay, late-packet dropping is verified by unit/logic inspection and remains to be exercised under combined delay + loss in Milestone 3. The loss results are therefore reported as **INFO**.
+Because pure `gemodel` loss drops packets completely rather than delaying them past the `500 ms` command lead time, `STATUS_DEADLINE_MISS` (`0` recorded) is not triggered by drop-only loss; late-command dropping is verified by code inspection and unit/manual delay-exceeding-lead tests, and the loss scenario is reported as **INFO**.
 
-With 1 copy of each EXECUTE_AT, 78 of 1,000 expected confirmations were missing, and 17 commands had no usable divergence. With 3 copies, 72 were missing and 18 commands had none. This difference is within normal run-to-run variation, so repeat-send did not show a clear benefit under burst loss.
 ---
 
 
@@ -1188,10 +1207,10 @@ The project is divided into four main areas to distribute the workload.
 
 | Member | Role | Main Responsibilities |
 |---|---|---|
-| Jana Haytham Karara | Protocol Architect and Documentation | protocol.py, protocol constants, message formats, pack/unpack functions, proposal, Mini-RFC, README and documentation. |
-| Laila Tarek | Server Engineer | server.py, UDP server, client registry, SYNC_RESP handling, command broadcasting, ACTION_CONFIRM verification and logging. |
-| Farida Ahmed | Client and Clock-Sync Engineer | client.py, clock_sync.py, synchronization mathematics, clock offset estimation, scheduled execution, deadline buffering and duplicate detection. |
-| Natalie David | Experiments and Analysis | run_baseline.py, run_experiments.sh, netem scripts, packet captures, experiment automation, analyze.py, result analysis and plots. |
+| Jana Haytham Karara | Protocol Architect and Documentation | `protocol.py`, protocol constants, message formats, pack/unpack functions, proposal, Mini-RFC, final report (design & limitations), README and repo documentation. |
+| Laila Tarek | Server Engineer | `server.py`, `logger.py`, UDP server, client registry, `SYNC_RESP` handling, command broadcasting, `ACTION_CONFIRM` verification and logging. |
+| Farida Ahmed | Client and Clock-Sync Engineer | `client.py`, `clock_sync.py`, synchronization mathematics, clock offset estimation, scheduled execution, deadline buffering and duplicate detection. |
+| Natalie David | Experiments and Analysis | `run_baseline.py`, `run_experiments.sh`, netem scripts, packet captures, experiment automation, `analyze.py`, `plots.py`, result analysis and plots. |
 
 ---
 
