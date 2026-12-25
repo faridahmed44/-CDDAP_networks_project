@@ -291,7 +291,7 @@ def main():
                     help="copies of each EXECUTE_AT (same seq)")
     ap.add_argument("--repeat-gap-ms", type=int, default=5)
     ap.add_argument("--tolerance-ms", type=float, default=5.0)
-    ap.add_argument("--confirm-grace-ms", type=int, default=500)
+    ap.add_argument("--confirm-grace-ms", type=int, default=300)
     ap.add_argument("--interval-ms", type=int, default=200)
     ap.add_argument("--settle-s", type=float, default=2.0)
     ap.add_argument("--label", default="run")
