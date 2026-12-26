@@ -1,18 +1,14 @@
-"""CDDAP analysis summary table + acceptance check per scenario.
 
-    python analyze.py                    # reads results/ and logs/, prints the table
-
-Reads, for every run folder results/<time>_<label>/:
-  commands.csv                 -> execution_divergence_ms, deadline_miss_count   
-  logs/<label>/client_N_sync.csv -> calculated_clock_offset, rtt_variance       
-  logs/<label>/client_N_packets.csv -> TRUE execution time (EXECUTED rows)       
-"""
 import argparse
 import csv
 import glob
 import os
 import re
 import statistics
+
+#commands.csv	Server-reported divergence, deadline misses, missing confirmations
+# client_N_packets.csv	Actual client execution timestamps
+# client_N_sync.csv	Clock synchronization measurements and RTT
 
 # (scenario, keywords found in the run label, acceptance limit in ms or None)
 # Limits come from the project description.
@@ -39,8 +35,8 @@ def scenario_of(folder):
     return None
 
 
-# This function removes: 20261201_120000_ / And returns:delay50
-# Because your client logs are stored using the experiment label: logs/delay50/
+# This function removes: 20261201_120000_ / And returns:jitter_seed101_run1
+# Because your client logs are stored using the experiment label: logs/jitter_seed101_run1
 def label_of(folder):
     # results folder is "<YYYYMMDD>_<HHMMSS>_<label>"
     return re.sub(r"^\d{8}_\d{6}_", "", os.path.basename(folder))
@@ -66,11 +62,12 @@ def load_run(folder, logs_root):
            }
     real_exec = {}   # seq -> {client_id: real execution time us}
 
-    # It goes through every command in commands.csv.
+    # It goes through every command in commands.csv
     # For each command, it collects:
-    # - Execution divergence.
-    # - Number of deadline misses.
-    # - Number of missing clients.
+    # 1. If the server reported divergence, save it
+    # 2. Otherwise, increase no_div
+    # 3. Add the number of deadline misses
+    # 4. Count the missing client confirmations
     for r in rows:
         if r["divergence_ms"]:
             run["divs"].append(float(r["divergence_ms"]))
@@ -86,15 +83,18 @@ def load_run(folder, logs_root):
         log_dir = os.path.join(logs_root, label_of(folder))
 
     run["log_dir"] = log_dir  # used by plots.py
-    # TRUE divergence. DEPENDS ON Member C: client_N_packets.csv must keep INFO/EXECUTED rows
+    # TRUE divergence, client_N_packets.csv must keep INFO/EXECUTED rows
     # (column local_time_us = raw local execution time incl. the fake offset).
     for path in sorted(glob.glob(os.path.join(log_dir, "client_*_packets.csv"))):
         cid = int(re.search(r"client_(\d+)_packets", path).group(1))
 
-        # remove the fake offset from the local execution time to get the real execution time.
+        #identifies the client ID and removes that client's artificial clock offset
+        #local execution timestamp is: Actual time + 2300 ms
+        #To reconstruct the actual time, we subtract 2300 ms
         fake_us = FAKE_MS[(cid - 1) % len(FAKE_MS)] * 1000
         for r in read_csv(path):
             if r["msg_type"] == "EXECUTED":
+                #subtract fake_us
                 real_exec.setdefault(int(r["seq"]), {})[cid] = int(
                     r["local_time_us"]) - fake_us
     # actual divergence for each command.Formula:
@@ -104,31 +104,38 @@ def load_run(folder, logs_root):
             run["true_divs"].append(
                 (max(times.values()) - min(times.values())) / 1000)
 
-    # calculates RTT variance
+   
     for path in sorted(glob.glob(os.path.join(log_dir, "client_*_sync.csv"))):
         cid = int(re.search(r"client_(\d+)_sync", path).group(1))
 
         sync = read_csv(path)
+
+         # calculates RTT variance
+            #because
+            #- Low RTT variance: response times are relatively consistent
+            #- High RTT variance: response times change irregularly more
         rtts = [int(s["rtt_us"]) / 1000 for s in sync]
         if len(rtts) >= 2:
             run["rtt_var"].append(statistics.variance(rtts))
 
+        #Calculate clock offset estimation error
         expected_us = -FAKE_MS[(cid - 1) % len(FAKE_MS)] * 1000
         # offset of the best (lowest-RTT) sample, as client.py uses it
         if sync:
-            # finds the synchronization sample with the lowest RTT.
-            # Because lower RTT samples are generally more trustworthy for clock offset estimation.
+            #It selects the synchronization sample with the lowest RTT.
+            # Why the lowest RTT?
+            # Because a lower RTT sample is generally less affected by network delay 
+            # and is often more reliable for estimating clock offset.
             best = min(sync, key=lambda s: int(s["rtt_us"]))
             run["off_err"].append(
                 abs(int(best["offset_us"]) - expected_us) / 1000)
     return run
 
-
+#min / median / max, or None when there is no data
 def mmm(values):
-    """min / median / max, or None when there is no data."""
     return (min(values), statistics.median(values), max(values)) if values else None
 
-
+#formats these numbers for the final table and displays n/a if no data exists
 def fmt(t, digits=3):
     return "n/a" if t is None else " / ".join(f"{v:.{digits}f}" for v in t)
 
@@ -211,8 +218,10 @@ def main():
 
         print(f"{sc:9s} {len(runs):4d} {cmds:5d}  {fmt(mmm(divs)):30s} "
               f"{fmt(mmm(tdivs)):30s} {fmt(mmm(miss), 0):12s} {fmt(mmm(rtt), 4):26s} {fmt(mmm(off)):24s} {verdict}")
-        out_rows.append({"scenario": sc, "runs": len(runs), "commands": cmds,
-                         "div_min": min(divs, default=""), "div_median": statistics.median(divs) if divs else "",
+        out_rows.append({"scenario": sc, "runs": len(runs), 
+                         "commands": cmds,
+                         "div_min": min(divs, default=""), 
+                         "div_median": statistics.median(divs) if divs else "",
                          "div_max": max(divs, default=""),
                          "true_div_min": min(tdivs, default=""),
                          "true_div_median": statistics.median(tdivs) if tdivs else "",

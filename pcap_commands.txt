@@ -1,0 +1,22 @@
+How to actually use pcap_excerpt.py
+
+python3 pcap_excerpt.py FILE.pcap	                                     Display the first 20 decoded packets.
+python3 pcap_excerpt.py FILE.pcap --types SYNC_REQ,SYNC_RESP	         Show synchronization messages.
+python3 pcap_excerpt.py FILE.pcap --types EXECUTE_AT,ACTION_CONFIRM	     Show command scheduling and confirmations.
+python3 pcap_excerpt.py FILE.pcap --client 1	                         Show only client 1's messages.
+python3 pcap_excerpt.py FILE.pcap --md	                                 Generate Markdown output.
+
+example:
+#demonstrates clock synchronization
+python3 pcap_excerpt.py \
+results/pcaps/jitter_seed101_run1.pcap \
+--types SYNC_REQ,SYNC_RESP \
+--client 1 --max 10
+
+And:
+
+#demonstrate command transmission and confirmation behavior under packet loss
+python3 pcap_excerpt.py \
+results/pcaps/loss_seed101_run1.pcap \
+--types EXECUTE_AT,ACTION_CONFIRM \
+--client 1 --max 20
